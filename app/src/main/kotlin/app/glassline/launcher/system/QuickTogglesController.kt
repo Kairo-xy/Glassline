@@ -35,7 +35,12 @@ class QuickTogglesController(private val context: Context) {
 
     private val backFlashCameraId: String? = findBackFlashCameraId()
 
-    private val _state = MutableStateFlow(readInitialState())
+    // Avoid reading _state from readInitialState() while _state itself is being initialized.
+    // AppContainer creates this controller during Application.onCreate(), so the old pattern
+    // caused a startup NullPointerException before MainActivity could launch.
+    private val _state = MutableStateFlow(
+        QuickTogglesState(flashlightAvailable = backFlashCameraId != null),
+    )
     val state: StateFlow<QuickTogglesState> = _state.asStateFlow()
 
     private val torchCallback = object : CameraManager.TorchCallback() {
@@ -58,6 +63,7 @@ class QuickTogglesController(private val context: Context) {
                 cameraManager?.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
             }
         }
+        refresh()
     }
 
     fun refresh() {
@@ -77,7 +83,7 @@ class QuickTogglesController(private val context: Context) {
         return QuickTogglesState(
             wifiEnabled = wifi,
             bluetoothEnabled = bt,
-            flashlightOn = _state.value.flashlightOn,
+            flashlightOn = false,
             flashlightAvailable = backFlashCameraId != null,
         )
     }
