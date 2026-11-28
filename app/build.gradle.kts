@@ -25,7 +25,7 @@ android {
     signingConfigs {
         create("release") {
             val keystorePath = System.getenv("KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
+            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
                 storeFile = file(keystorePath)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
@@ -43,7 +43,10 @@ android {
                 "proguard-rules.pro"
             )
             val keystorePath = System.getenv("KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
+            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists() &&
+                !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+                !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+                !System.getenv("KEY_PASSWORD").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
