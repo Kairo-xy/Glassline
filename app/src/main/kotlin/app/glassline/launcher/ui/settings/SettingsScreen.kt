@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.glassline.core.glass.GlassCard
 import app.glassline.core.glass.LocalGlassConfig
@@ -89,9 +90,11 @@ fun SettingsScreen(
     onOpenQrPairing: () -> Unit,
     onThemeModeChange: (GlassThemeMode) -> Unit,
     onThemePackChange: (ThemePack) -> Unit,
-    onGlassIntensityChange: (Float) -> Unit,
+    onGlassIntensityPreview: (Float) -> Unit,
+    onGlassIntensityCommit: () -> Unit,
     onRefractionChange: (Boolean) -> Unit,
-    onGrainChange: (Float) -> Unit,
+    onGrainPreview: (Float) -> Unit,
+    onGrainCommit: () -> Unit,
     onWallpaperTintChange: (Boolean) -> Unit,
     onHapticsChange: (Boolean) -> Unit,
     onReducedMotionChange: (Boolean) -> Unit,
@@ -259,7 +262,8 @@ fun SettingsScreen(
                     )
                     Slider(
                         value = settings.glassIntensity,
-                        onValueChange = onGlassIntensityChange,
+                        onValueChange = onGlassIntensityPreview,
+                        onValueChangeFinished = onGlassIntensityCommit,
                         valueRange = 0.15f..1.0f,
                     )
 
@@ -270,7 +274,8 @@ fun SettingsScreen(
                     )
                     Slider(
                         value = settings.grainOpacity,
-                        onValueChange = onGrainChange,
+                        onValueChange = onGrainPreview,
+                        onValueChangeFinished = onGrainCommit,
                         valueRange = 0.0f..0.14f,
                     )
 
@@ -613,11 +618,13 @@ fun SettingsScreen(
                                         type = "application/json"
                                         putExtra(Intent.EXTRA_TEXT, json)
                                     }
-                                    context.startActivity(
-                                        Intent.createChooser(share, "Export Glassline Backup").apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        },
-                                    )
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent.createChooser(share, "Export Glassline Backup").apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            },
+                                        )
+                                    }
                                     onShowMessage("Copied & ready to share JSON backup")
                                 }
                             },
@@ -778,16 +785,24 @@ private fun LiveGlassPreviewCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
                     Text(
                         text = "${state.settings.themePack.displayName} • Live Preview",
                         style = MaterialTheme.typography.titleMedium,
                         color = glass.contentPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "${state.settings.iconMaskShape.displayName} • ${(state.settings.glassIntensity * 100).toInt()}% frost",
                         style = MaterialTheme.typography.labelSmall,
                         color = glass.contentSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -801,14 +816,14 @@ private fun LiveGlassPreviewCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(state.settings.iconMaskShape.toComposeShape())
-                        .background(glass.accentColor.copy(alpha = 0.85f))
+                        .background(glass.accentColor.copy(alpha = 0.90f))
                         .border(1.dp, Color.White.copy(alpha = 0.6f), state.settings.iconMaskShape.toComposeShape()),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "GL",
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = glass.onAccentColor,
                     )
                 }
             }
@@ -852,6 +867,7 @@ private fun ThemePackPreviewCard(
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) glass.accentColor else glass.contentPrimary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

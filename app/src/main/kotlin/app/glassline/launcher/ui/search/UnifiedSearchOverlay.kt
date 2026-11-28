@@ -3,10 +3,12 @@ package app.glassline.launcher.ui.search
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.CalendarContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -150,6 +152,23 @@ fun UnifiedSearchOverlay(
         onShowMessage("Copied $text")
     }
 
+    fun openCalendarEvent(eventId: Long) {
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { onShowMessage("No calendar app available to open this event") }
+    }
+
+    fun openContact(lookupUri: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(lookupUri)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { onShowMessage("No contacts app available") }
+    }
+
     fun launchTopResult() {
         val first = state.searchResults.firstOrNull() ?: return
         when (first) {
@@ -157,7 +176,7 @@ fun UnifiedSearchOverlay(
             is SearchResult.MathResult -> copyToClipboard("Result", first.formattedResult)
             is SearchResult.UnitConversionResult -> copyToClipboard("Conversion", first.formattedOutput)
             is SearchResult.WebSearchResult -> systemActions.openWebSearch(first.query)
-            is SearchResult.CalendarEventResult -> Unit
+            is SearchResult.CalendarEventResult -> openCalendarEvent(first.eventId)
             is SearchResult.SettingShortcutResult -> {
                 if (first.targetAction == "settings:pairing") {
                     onOpenOverlay(LauncherOverlay.PAIRING)
@@ -165,12 +184,7 @@ fun UnifiedSearchOverlay(
                     onOpenOverlay(LauncherOverlay.SETTINGS)
                 }
             }
-            is SearchResult.ContactResult -> {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(first.lookupUri)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            is SearchResult.ContactResult -> openContact(first.lookupUri)
         }
     }
 
@@ -336,7 +350,10 @@ fun UnifiedSearchOverlay(
                                         .atZone(ZoneId.systemDefault())
                                         .format(DateTimeFormatter.ofPattern("EEE, MMM d • HH:mm", Locale.getDefault()))
                                 }
-                                GlassCard(cornerRadius = 20.dp) {
+                                GlassCard(
+                                    cornerRadius = 20.dp,
+                                    onClick = { openCalendarEvent(result.eventId) },
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -360,12 +377,7 @@ fun UnifiedSearchOverlay(
                             is SearchResult.ContactResult -> {
                                 GlassCard(
                                     cornerRadius = 20.dp,
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(result.lookupUri)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    },
+                                    onClick = { openContact(result.lookupUri) },
                                 ) {
                                     Row(
                                         modifier = Modifier

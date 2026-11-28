@@ -7,14 +7,15 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -38,66 +39,57 @@ fun LiquidGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalGlassConfig.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val baseFill = if (elevated) glass.elevatedSurfaceColor else glass.surfaceBaseColor
 
-    val specularBorder = Brush.linearGradient(
-        colors = listOf(
-            glass.specularTopLeft,
-            glass.specularMid,
-            glass.specularBottomRight,
-        ),
-    )
+    val specularBorder = remember(glass) {
+        Brush.linearGradient(
+            colors = listOf(
+                glass.specularTopLeft,
+                glass.specularMid,
+                glass.specularBottomRight,
+            ),
+        )
+    }
 
-    val innerSheen = Brush.verticalGradient(
-        colors = listOf(
-            glass.innerHighlight,
-            glass.innerHighlight.copy(alpha = 0f),
-        ),
-    )
+    val topGlossBrush = remember(glass) {
+        Brush.verticalGradient(
+            0.0f to glass.innerHighlight,
+            0.30f to glass.innerHighlight.copy(alpha = glass.innerHighlight.alpha * 0.25f),
+            0.60f to Color.Transparent,
+            1.0f to glass.specularBottomRight.copy(alpha = if (glass.isDark) 0.10f else 0.20f),
+        )
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(baseFill, shape)
             .drawWithContent {
-                drawContent()
-                // Subtle top inner glass highlight arc
                 val cr = cornerRadius.toPx()
                 drawRoundRect(
-                    brush = innerSheen,
-                    topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                    size = Size(
-                        width = (size.width - 2.dp.toPx()).coerceAtLeast(0f),
-                        height = (size.height * 0.42f).coerceAtLeast(0f),
-                    ),
+                    brush = topGlossBrush,
+                    topLeft = Offset.Zero,
+                    size = size,
                     cornerRadius = CornerRadius(cr, cr),
                 )
-                // Crisp inner rim highlight
-                drawRoundRect(
-                    color = glass.innerHighlight.copy(alpha = glass.innerHighlight.alpha * 0.6f),
-                    topLeft = Offset(1.5f, 1.5f),
-                    size = Size(
-                        width = (size.width - 3f).coerceAtLeast(0f),
-                        height = (size.height - 3f).coerceAtLeast(0f),
-                    ),
-                    cornerRadius = CornerRadius(cr, cr),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
+                if (refractContent && glass.refractionEnabled) {
+                    val inset = 1.dp.toPx()
+                    drawRoundRect(
+                        color = glass.innerHighlight.copy(alpha = glass.innerHighlight.alpha * 0.45f),
+                        topLeft = Offset(inset, inset),
+                        size = Size(
+                            width = (size.width - inset * 2f).coerceAtLeast(0f),
+                            height = (size.height - inset * 2f).coerceAtLeast(0f),
+                        ),
+                        cornerRadius = CornerRadius((cr - inset).coerceAtLeast(0f), (cr - inset).coerceAtLeast(0f)),
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+                }
+                drawContent()
             }
             .glassGrainOverlay(glass.grainOpacity)
-            .border(width = borderWidth, brush = specularBorder, shape = shape)
-            .then(
-                if (refractContent) {
-                    Modifier.liquidGlassRefraction(
-                        enabled = glass.refractionEnabled,
-                        strength = glass.clampedIntensity,
-                        cornerRadius = cornerRadius,
-                    )
-                } else {
-                    Modifier
-                },
-            ),
+            .border(width = borderWidth, brush = specularBorder, shape = shape),
         content = content,
     )
 }

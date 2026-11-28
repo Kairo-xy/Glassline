@@ -221,12 +221,22 @@ private fun ShareQrPane(
     val glass = LocalGlassConfig.current
     var pairingPin by remember { mutableStateOf(PairingCrypto.generatePairingPin()) }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var encodeError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pairingPin) {
-        qrBitmap = withContext(Dispatchers.Default) {
-            val encrypted = onCreateEncryptedPayload(pairingPin)
-            QrCodeCodec.encodeToBitmap(encrypted, sizePx = 680)
+        encodeError = null
+        val result = withContext(Dispatchers.Default) {
+            runCatching {
+                val encrypted = onCreateEncryptedPayload(pairingPin)
+                QrCodeCodec.encodeToBitmap(encrypted, sizePx = 680)
+            }
         }
+        result
+            .onSuccess { bmp -> qrBitmap = bmp }
+            .onFailure { err ->
+                qrBitmap = null
+                encodeError = err.message ?: "Unable to encode pairing QR"
+            }
     }
 
     LiquidGlassSurface(
@@ -258,11 +268,24 @@ private fun ShareQrPane(
                 contentAlignment = Alignment.Center,
             ) {
                 val bmp = qrBitmap
-                if (bmp != null) {
-                    Image(
+                val err = encodeError
+                when {
+                    bmp != null -> Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "Encrypted Glassline Pairing QR",
                         modifier = Modifier.fillMaxSize(),
+                    )
+                    err != null -> Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF1F2937),
+                        textAlign = TextAlign.Center,
+                    )
+                    else -> Text(
+                        text = "Generating encrypted QR…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF475569),
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -325,6 +348,7 @@ private fun ScanQrPane(
     }
 
     var capturedPayload by remember { mutableStateOf<String?>(null) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
     var pinInput by remember { mutableStateOf("") }
     var decryptError by remember { mutableStateOf<String?>(null) }
     var isDecrypting by remember { mutableStateOf(false) }
@@ -363,14 +387,20 @@ private fun ScanQrPane(
         } else {
             val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
             val previewView = remember { PreviewView(context) }
+            val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
 
             DisposableEffect(lifecycleOwner, capturedPayload == null) {
                 if (capturedPayload != null) {
                     return@DisposableEffect onDispose {}
                 }
+                cameraError = null
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val listener = Runnable {
-                    val cameraProvider = cameraProviderFuture.get()
+                    val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull()
+                    if (cameraProvider == null) {
+                        cameraError = "Camera service unavailable on this device"
+                        return@Runnable
+                    }
                     val preview = Preview.Builder().build().apply {
                         setSurfaceProvider(previewView.surfaceProvider)
                     }
@@ -394,12 +424,16 @@ private fun ScanQrPane(
                                             for (row in 0 until height) {
                                                 val toRead = minOf(rowStride, buffer.remaining())
                                                 buffer.get(rowBuffer, 0, toRead)
-                                                System.arraycopy(rowBuffer, 0, yBytes, row * width, width)
+                                                System.arraycopy(rowBuffer, 0, yBytes, row * width, minOf(width, toRead))
                                             }
                                         }
                                         val decoded = QrCodeCodec.decodeFromYuv(yBytes, width, height)
                                         if (decoded != null && PairingCrypto.isValidPairingPayload(decoded)) {
-                                            capturedPayload = decoded
+                                            mainExecutor.execute {
+                                                if (capturedPayload == null) {
+                                                    capturedPayload = decoded
+                                                }
+                                            }
                                         }
                                     }
                                 } finally {
@@ -408,17 +442,30 @@ private fun ScanQrPane(
                             }
                         }
 
+                    val selector = when {
+                        runCatching { cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) ->
+                            CameraSelector.DEFAULT_BACK_CAMERA
+                        runCatching { cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) ->
+                            CameraSelector.DEFAULT_FRONT_CAMERA
+                        else -> null
+                    }
+                    if (selector == null) {
+                        cameraError = "No camera detected on this device"
+                        return@Runnable
+                    }
                     runCatching {
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(
                             lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            selector,
                             preview,
                             analysis,
                         )
+                    }.onFailure {
+                        cameraError = "Unable to start camera preview"
                     }
                 }
-                cameraProviderFuture.addListener(listener, ContextCompat.getMainExecutor(context))
+                cameraProviderFuture.addListener(listener, mainExecutor)
 
                 onDispose {
                     runCatching { cameraProviderFuture.get().unbindAll() }
@@ -430,25 +477,49 @@ private fun ScanQrPane(
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                AndroidView(
-                    factory = { previewView },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(28.dp)),
-                )
-                LiquidGlassSurface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                    cornerRadius = 18.dp,
-                    elevated = true,
-                ) {
-                    Text(
-                        text = "Point camera at the Glassline QR code",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = glass.contentPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                if (cameraError != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            tint = glass.contentSecondary,
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = cameraError ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.contentPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    AndroidView(
+                        factory = { previewView },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(28.dp)),
                     )
+                    LiquidGlassSurface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(16.dp),
+                        cornerRadius = 18.dp,
+                        elevated = true,
+                    ) {
+                        Text(
+                            text = "Point camera at the Glassline QR code",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = glass.contentPrimary,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
                 }
             }
         }

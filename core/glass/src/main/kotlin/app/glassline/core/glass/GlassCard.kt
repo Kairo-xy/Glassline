@@ -1,13 +1,15 @@
 package app.glassline.core.glass
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +28,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,12 +40,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.hypot
 
 /**
- * Reusable wallpaper-adaptive frosted glass card.
+ * Reusable wallpaper-adaptive Liquid Glass card.
  *
- * Uses dynamic blurring scaled to the underlying wallpaper color palette (via RenderEffect on
- * Android 12+ and layered wallpaper-tinted scrims on Android 8-11), specular rim lighting,
- * procedural film grain, and an interactive AGSL refraction ripple on touch (with a Canvas
- * caustic ripple fallback on Android 8-12).
+ * Engineered for zero-lag 60/120Hz performance with crystal-clear optical layering:
+ * - Multi-stop diagonal wallpaper-tinted translucent body (no muddy blurred edge artifacts)
+ * - Full-height seamless specular top sheen & subtle bottom caustic rim (zero mid-card seam)
+ * - Crisp diagonal specular bevel border + single shared film-grain texture
+ * - Smooth GPU-composited touch ripple and spring tactile press squish on interactive cards
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,29 +64,45 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalGlassConfig.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val scope = rememberCoroutineScope()
+    val isInteractive = onClick != null || onLongClick != null
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isInteractive && isPressed && !glass.reducedMotion) 0.965f else 1f,
+        animationSpec = GlassSprings.snap(glass.reducedMotion),
+        label = "glassCardPress",
+    )
 
     var rippleOrigin by remember { mutableStateOf(Offset.Zero) }
     val rippleProgress = remember { Animatable(0f) }
 
-    // Dynamic wallpaper-derived backdrop gradient & adaptive blur intensity
-    val backdropTint = remember(glass) {
+    // Smooth diagonal wallpaper/theme-tinted liquid glass fill
+    val backdropTint = remember(glass, elevated) {
         val base = if (elevated) glass.elevatedSurfaceColor else glass.surfaceBaseColor
-        if (glass.wallpaperTintEnabled) {
-            Brush.linearGradient(
+        val shouldTint = glass.wallpaperTintEnabled ||
+            glass.themePack != app.glassline.core.model.ThemePack.WALLPAPER_ADAPTIVE
+        if (shouldTint) {
+            val topColor = lerp(base, glass.effectiveSecondary, if (glass.isDark) 0.22f else 0.10f)
+                .copy(alpha = (base.alpha + 0.04f).coerceAtMost(0.92f))
+            val midColor = lerp(base, glass.effectivePrimary, if (glass.isDark) 0.16f else 0.07f)
+                .copy(alpha = base.alpha)
+            val bottomColor = lerp(base, glass.effectiveTertiary, if (glass.isDark) 0.22f else 0.10f)
+                .copy(alpha = (base.alpha + 0.02f).coerceAtMost(0.90f))
+            Brush.linearGradient(colors = listOf(topColor, midColor, bottomColor))
+        } else {
+            Brush.verticalGradient(
                 colors = listOf(
-                    lerp(base, glass.effectivePrimary, if (glass.isDark) 0.24f else 0.16f)
-                        .copy(alpha = base.alpha),
-                    lerp(base, glass.effectiveTertiary, if (glass.isDark) 0.22f else 0.12f)
-                        .copy(alpha = (base.alpha + 0.06f).coerceAtMost(0.95f)),
+                    base.copy(alpha = (base.alpha + 0.04f).coerceAtMost(0.92f)),
+                    base,
                 ),
             )
-        } else {
-            Brush.linearGradient(listOf(base, base))
         }
     }
 
+    // Crisp luminous diagonal specular bevel
     val specularBorder = remember(glass) {
         Brush.linearGradient(
             colors = listOf(
@@ -93,21 +113,23 @@ fun GlassCard(
         )
     }
 
-    val innerSheen = remember(glass) {
+    // Seamless full-height glossy glass reflection (fades smoothly to transparent — zero mid-card seam!)
+    val topGlossBrush = remember(glass, enableDynamicBlur) {
+        val sheenScale = if (enableDynamicBlur) 1f else 0.72f
+        val highlight = glass.innerHighlight.copy(alpha = (glass.innerHighlight.alpha * sheenScale).coerceIn(0f, 1f))
         Brush.verticalGradient(
-            colors = listOf(
-                glass.innerHighlight,
-                glass.innerHighlight.copy(alpha = 0f),
-            ),
+            0.0f to highlight,
+            0.28f to highlight.copy(alpha = highlight.alpha * 0.28f),
+            0.58f to Color.Transparent,
+            0.88f to Color.Transparent,
+            1.0f to glass.specularBottomRight.copy(alpha = if (glass.isDark) 0.10f else 0.22f),
         )
     }
 
-    val dynamicBlurRadius = remember(glass.blurRadius, elevated) {
-        if (elevated) glass.blurRadius else glass.blurRadius * 0.72f
-    }
-
-    val clickableModifier = if (onClick != null || onLongClick != null) {
+    val clickableModifier = if (isInteractive) {
         Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
             onClick = { onClick?.invoke() },
             onLongClick = onLongClick,
         )
@@ -121,7 +143,7 @@ fun GlassCard(
         Modifier
     }
 
-    val ripplePointerModifier = if (enableRipple && !glass.reducedMotion) {
+    val ripplePointerModifier = if (enableRipple && !glass.reducedMotion && isInteractive) {
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
@@ -133,7 +155,10 @@ fun GlassCard(
                             rippleProgress.snapTo(0.01f)
                             rippleProgress.animateTo(
                                 targetValue = 1f,
-                                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                                animationSpec = tween(
+                                    durationMillis = GlassSprings.RIPPLE_DURATION_MS,
+                                    easing = FastOutSlowInEasing,
+                                ),
                             )
                             rippleProgress.snapTo(0f)
                         }
@@ -148,103 +173,68 @@ fun GlassCard(
     Box(
         modifier = modifier
             .then(semanticsModifier)
-            .clip(shape)
-            .then(ripplePointerModifier)
-            .then(clickableModifier)
-            .then(
-                if (enableRefraction && glass.refractionEnabled && !glass.reducedMotion) {
-                    Modifier.liquidGlassRefraction(
-                        enabled = true,
-                        strength = glass.clampedIntensity,
-                        cornerRadius = cornerRadius,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .then(
-                if (enableRipple && !glass.reducedMotion) {
-                    Modifier.liquidGlassRippleEffect(
-                        enabled = true,
-                        origin = rippleOrigin,
-                        progress = rippleProgress.value,
-                    )
-                } else {
-                    Modifier
-                },
-            ),
-    ) {
-        // Wallpaper-sampled dynamic blurred backdrop layer (RenderEffect on API 31+, layered tint fallback on API 26-30)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .then(
-                    if (enableDynamicBlur) {
-                        Modifier.liquidGlassBlur(
-                            radius = dynamicBlurRadius,
-                            enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .background(backdropTint, shape),
-        )
-
-        // Specular sheen, film grain, fallback caustic ripple, and glass border
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawWithContent {
-                    drawContent()
-                    val cr = cornerRadius.toPx()
-                    drawRoundRect(
-                        brush = innerSheen,
-                        topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                        size = Size(
-                            width = (size.width - 2.dp.toPx()).coerceAtLeast(0f),
-                            height = (size.height * 0.44f).coerceAtLeast(0f),
-                        ),
-                        cornerRadius = CornerRadius(cr, cr),
-                    )
-                    drawRoundRect(
-                        color = glass.innerHighlight.copy(alpha = glass.innerHighlight.alpha * 0.55f),
-                        topLeft = Offset(1.5f, 1.5f),
-                        size = Size(
-                            width = (size.width - 3f).coerceAtLeast(0f),
-                            height = (size.height - 3f).coerceAtLeast(0f),
-                        ),
-                        cornerRadius = CornerRadius(cr, cr),
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-
-                    // Caustic touch ripple fallback for API 26-32 (plus subtle highlight rim on API 33+)
-                    val p = rippleProgress.value
-                    if (p > 0.01f && p < 0.99f && !glass.reducedMotion) {
-                        val maxR = hypot(size.width, size.height) * 0.85f
-                        val radius = maxR * p
-                        val alpha = (1f - p) * (if (glass.isDark) 0.28f else 0.34f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    glass.effectiveSecondary.copy(alpha = alpha),
-                                    Color.White.copy(alpha = alpha * 0.9f),
-                                    Color.Transparent,
-                                ),
-                                center = rippleOrigin,
-                                radius = radius.coerceAtLeast(4f),
-                            ),
-                            radius = radius,
-                            center = rippleOrigin,
-                        )
-                    }
+            .graphicsLayer {
+                if (pressScale != 1f) {
+                    scaleX = pressScale
+                    scaleY = pressScale
                 }
-                .glassGrainOverlay(glass.grainOpacity)
-                .border(width = borderWidth, brush = specularBorder, shape = shape),
-        )
+            }
+            .clip(shape)
+            .background(backdropTint, shape)
+            .drawWithContent {
+                val cr = cornerRadius.toPx()
+                // Seamless full-card liquid glass gloss sheen & bottom caustic bounce (drawn behind content)
+                drawRoundRect(
+                    brush = topGlossBrush,
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = CornerRadius(cr, cr),
+                )
 
-        // Foreground content rendered sharp above blurred backdrop
-        Box(content = content)
-    }
+                // Subtle inner crystalline edge hairline
+                if (enableRefraction && glass.refractionEnabled) {
+                    val inset = 1.dp.toPx()
+                    drawRoundRect(
+                        color = glass.innerHighlight.copy(alpha = glass.innerHighlight.alpha * 0.45f),
+                        topLeft = Offset(inset, inset),
+                        size = Size(
+                            width = (size.width - inset * 2f).coerceAtLeast(0f),
+                            height = (size.height - inset * 2f).coerceAtLeast(0f),
+                        ),
+                        cornerRadius = CornerRadius((cr - inset).coerceAtLeast(0f), (cr - inset).coerceAtLeast(0f)),
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+                }
+
+                // Foreground content rendered sharp & crisp
+                drawContent()
+
+                // Smooth zero-lag luminous caustic touch ripple
+                val p = rippleProgress.value
+                if (p > 0.01f && p < 0.99f && !glass.reducedMotion) {
+                    val maxR = hypot(size.width, size.height) * 0.9f
+                    val radius = (maxR * p).coerceAtLeast(4f)
+                    val alpha = (1f - p) * (if (glass.isDark) 0.28f else 0.36f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                glass.effectiveSecondary.copy(alpha = alpha * 0.85f),
+                                Color.White.copy(alpha = alpha),
+                                Color.Transparent,
+                            ),
+                            center = rippleOrigin,
+                            radius = radius,
+                        ),
+                        radius = radius,
+                        center = rippleOrigin,
+                    )
+                }
+            }
+            .glassGrainOverlay(glass.grainOpacity)
+            .border(width = borderWidth, brush = specularBorder, shape = shape)
+            .then(ripplePointerModifier)
+            .then(clickableModifier),
+        content = content,
+    )
 }

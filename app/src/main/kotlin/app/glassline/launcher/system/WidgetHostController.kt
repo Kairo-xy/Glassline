@@ -13,8 +13,15 @@ class WidgetHostController(private val context: Context) {
         private const val HOST_ID = 0x474C53 // "GLS"
     }
 
-    val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
+    val appWidgetManager: AppWidgetManager? = runCatching {
+        AppWidgetManager.getInstance(context)
+    }.getOrNull()
+
     val appWidgetHost: AppWidgetHost = AppWidgetHost(context, HOST_ID)
+
+    fun hasAvailableWidgets(): Boolean = runCatching {
+        !appWidgetManager?.installedProviders.isNullOrEmpty()
+    }.getOrDefault(false)
 
     fun startListening() {
         runCatching { appWidgetHost.startListening() }
@@ -24,9 +31,12 @@ class WidgetHostController(private val context: Context) {
         runCatching { appWidgetHost.stopListening() }
     }
 
-    fun allocateWidgetId(): Int = appWidgetHost.allocateAppWidgetId()
+    fun allocateWidgetId(): Int = runCatching {
+        appWidgetHost.allocateAppWidgetId()
+    }.getOrDefault(-1)
 
     fun deleteWidgetId(appWidgetId: Int) {
+        if (appWidgetId == -1) return
         runCatching { appWidgetHost.deleteAppWidgetId(appWidgetId) }
     }
 
@@ -35,13 +45,16 @@ class WidgetHostController(private val context: Context) {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         }
 
-    fun getWidgetInfo(appWidgetId: Int): AppWidgetProviderInfo? =
-        appWidgetManager.getAppWidgetInfo(appWidgetId)
+    fun getWidgetInfo(appWidgetId: Int): AppWidgetProviderInfo? = runCatching {
+        appWidgetManager?.getAppWidgetInfo(appWidgetId)
+    }.getOrNull()
 
     fun createHostView(appWidgetId: Int): AppWidgetHostView? {
         val info = getWidgetInfo(appWidgetId) ?: return null
-        return appWidgetHost.createView(context, appWidgetId, info).apply {
-            setAppWidget(appWidgetId, info)
-        }
+        return runCatching {
+            appWidgetHost.createView(context, appWidgetId, info).apply {
+                setAppWidget(appWidgetId, info)
+            }
+        }.getOrNull()
     }
 }

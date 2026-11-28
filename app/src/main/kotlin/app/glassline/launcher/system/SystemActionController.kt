@@ -53,23 +53,32 @@ class SystemActionController(private val context: Context) {
         val intent = Intent(Intent.ACTION_SET_WALLPAPER).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Choose Wallpaper").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Choose Wallpaper").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
     }
 
     fun openAccessibilitySettings() {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
     }
 
     fun openNotificationListenerSettings() {
         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                )
+            }
+        }
     }
 
     fun openWebSearch(query: String) {
@@ -102,6 +111,13 @@ class SystemActionController(private val context: Context) {
         val intent = Intent(Settings.ACTION_HOME_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                )
+            }
+        }
     }
 }

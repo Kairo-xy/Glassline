@@ -29,6 +29,7 @@ import app.glassline.core.model.SearchResult
 import app.glassline.core.model.ThemePack
 import app.glassline.launcher.GlasslineApplication
 import app.glassline.launcher.system.QuickTogglesState
+import app.glassline.launcher.ui.components.AppIconMemoryCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,11 +90,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val previousLayoutForUndo = MutableStateFlow<HomeLayoutConfig?>(null)
     private val hiddenAppsUnlocked = MutableStateFlow(false)
     private val statusBanner = MutableStateFlow<String?>(null)
+    private val liveGlassIntensity = MutableStateFlow<Float?>(null)
+    private val liveGrainOpacity = MutableStateFlow<Float?>(null)
 
     private var seededOnce = false
 
-    private val baseState = combine(
+    private val effectiveSettings = combine(
         settingsRepo.settings,
+        liveGlassIntensity,
+        liveGrainOpacity,
+    ) { persisted, liveIntensity, liveGrain ->
+        var resolved = persisted
+        if (liveIntensity != null) resolved = resolved.copy(glassIntensity = liveIntensity)
+        if (liveGrain != null) resolved = resolved.copy(grainOpacity = liveGrain)
+        resolved
+    }
+
+    private val baseState = combine(
+        effectiveSettings,
         appRepo.apps,
         wallpaperRepo.palette,
         activeOverlay,
@@ -189,6 +203,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        // Clean up home grid, folders, dock, recents, and icon cache if an app is uninstalled mid-session
+        viewModelScope.launch {
+            appRepo.removedPackages.collect { removedPkg ->
+                AppIconMemoryCache.evictPackage(removedPkg)
+                pruneUninstalledPackage(removedPkg)
+                refreshIconPacks()
+            }
+        }
+
+        // Evict cached icons and refresh icon packs whenever a package is installed or updated
+        viewModelScope.launch {
+            appRepo.changedPackages.collect { changedPkg ->
+                AppIconMemoryCache.evictPackage(changedPkg)
+                refreshIconPacks()
+            }
+        }
+
         refreshIconPacks()
         refreshCalendarEvents()
     }
@@ -254,6 +285,55 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     current.copy(recentAppKeys = updatedRecents)
                 }
             }
+        } else {
+            statusBanner.value = "Unable to open app — it may have been uninstalled or disabled"
+        }
+    }
+
+    private fun pruneUninstalledPackage(packageName: String) {
+        viewModelScope.launch {
+            var closedFolder = false
+            settingsRepo.update { current ->
+                val layout = current.homeLayout
+                val updatedItems = layout.items.mapNotNull { item ->
+                    when (item) {
+                        is HomeItem.AppShortcut -> if (item.packageName == packageName) null else item
+                        is HomeItem.FolderItem -> {
+                            val remaining = item.children.filterNot { it.packageName == packageName }
+                            when {
+                                remaining.isEmpty() -> {
+                                    if (openedFolderId.value == item.id) closedFolder = true
+                                    null
+                                }
+                                remaining.size == 1 && remaining.size != item.children.size -> {
+                                    if (openedFolderId.value == item.id) closedFolder = true
+                                    val only = remaining.first()
+                                    HomeItem.AppShortcut(
+                                        id = "sc_${UUID.randomUUID()}",
+                                        page = item.page,
+                                        row = item.row,
+                                        col = item.col,
+                                        packageName = only.packageName,
+                                        className = only.className,
+                                        userSerial = only.userSerial,
+                                    )
+                                }
+                                else -> item.copy(children = remaining)
+                            }
+                        }
+                        is HomeItem.GlassWidgetItem -> item
+                    }
+                }
+                val updatedDock = layout.dock.filterNot { it.packageName == packageName }
+                val updatedRecents = current.recentAppKeys.filterNot { it.startsWith("$packageName/") }
+                val updatedIconPack = if (current.iconPackPackage == packageName) null else current.iconPackPackage
+                current.copy(
+                    iconPackPackage = updatedIconPack,
+                    recentAppKeys = updatedRecents,
+                    homeLayout = layout.copy(items = updatedItems, dock = updatedDock),
+                )
+            }
+            if (closedFolder) openedFolderId.value = null
         }
     }
 
@@ -541,6 +621,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun removeEmptyHomePage(pageNumber: Int) {
+        viewModelScope.launch {
+            var removed = false
+            settingsRepo.update { current ->
+                val layout = current.homeLayout
+                if (layout.pageCount <= 1 || pageNumber < 1 || pageNumber > layout.pageCount) {
+                    return@update current
+                }
+                val hasItems = layout.items.any { it.page == pageNumber }
+                if (hasItems) return@update current
+                removed = true
+                val shifted = layout.items.map { item ->
+                    if (item.page > pageNumber) relocate(item, item.page - 1, item.row, item.col) else item
+                }
+                current.copy(
+                    homeLayout = layout.copy(
+                        pageCount = (layout.pageCount - 1).coerceAtLeast(1),
+                        items = shifted,
+                    ),
+                )
+            }
+            if (removed) {
+                statusBanner.value = "Removed empty home page"
+            } else {
+                statusBanner.value = "Move or remove icons on this page before deleting it"
+            }
+        }
+    }
+
     fun addGlassWidget(kind: GlassWidgetKind, androidWidgetId: Int? = null) {
         viewModelScope.launch {
             settingsRepo.update { current ->
@@ -718,9 +827,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun updateThemeMode(mode: GlassThemeMode) = updatePref { it.copy(themeMode = mode) }
     fun updateThemePack(pack: ThemePack) = updatePref { it.copy(themePack = pack) }
-    fun updateGlassIntensity(intensity: Float) = updatePref { it.copy(glassIntensity = intensity) }
+    fun previewGlassIntensity(intensity: Float) {
+        liveGlassIntensity.value = intensity.coerceIn(0.15f, 1.0f)
+    }
+
+    fun commitGlassIntensity(intensity: Float? = null) {
+        val target = (intensity ?: liveGlassIntensity.value ?: uiState.value.settings.glassIntensity)
+            .coerceIn(0.15f, 1.0f)
+        viewModelScope.launch {
+            settingsRepo.update { it.copy(glassIntensity = target) }
+            liveGlassIntensity.value = null
+        }
+    }
+
+    fun updateGlassIntensity(intensity: Float) {
+        liveGlassIntensity.value = null
+        updatePref { it.copy(glassIntensity = intensity.coerceIn(0.15f, 1.0f)) }
+    }
+
     fun updateRefractionEnabled(enabled: Boolean) = updatePref { it.copy(refractionEnabled = enabled) }
-    fun updateGrainOpacity(opacity: Float) = updatePref { it.copy(grainOpacity = opacity) }
+
+    fun previewGrainOpacity(opacity: Float) {
+        liveGrainOpacity.value = opacity.coerceIn(0.0f, 0.14f)
+    }
+
+    fun commitGrainOpacity(opacity: Float? = null) {
+        val target = (opacity ?: liveGrainOpacity.value ?: uiState.value.settings.grainOpacity)
+            .coerceIn(0.0f, 0.14f)
+        viewModelScope.launch {
+            settingsRepo.update { it.copy(grainOpacity = target) }
+            liveGrainOpacity.value = null
+        }
+    }
+
+    fun updateGrainOpacity(opacity: Float) {
+        liveGrainOpacity.value = null
+        updatePref { it.copy(grainOpacity = opacity.coerceIn(0.0f, 0.14f)) }
+    }
     fun updateWallpaperTint(enabled: Boolean) = updatePref { it.copy(wallpaperTintEnabled = enabled) }
     fun updateHaptics(enabled: Boolean) = updatePref { it.copy(hapticsEnabled = enabled) }
     fun updateReducedMotion(enabled: Boolean) = updatePref { it.copy(reducedMotion = enabled) }
@@ -728,11 +871,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun updateShakeToShuffle(enabled: Boolean) = updatePref { it.copy(shakeToShuffleEnabled = enabled) }
     fun updateIconMask(shape: IconMaskShape) = updatePref { it.copy(iconMaskShape = shape) }
     fun updateIconPack(packageName: String?) = updatePref { it.copy(iconPackPackage = packageName) }
-    fun updateGridSize(cols: Int, rows: Int) = updatePref {
-        it.copy(
-            gridColumns = cols,
-            gridRows = rows,
-            homeLayout = it.homeLayout.copy(columns = cols, rows = rows),
+    fun updateGridSize(cols: Int, rows: Int) = updatePref { current ->
+        val safeCols = cols.coerceIn(3, 6)
+        val safeRows = rows.coerceIn(4, 7)
+        val clampedItems = current.homeLayout.items.map { item ->
+            val clampedRow = item.row.coerceIn(0, safeRows - 1)
+            val clampedCol = item.col.coerceIn(0, safeCols - 1)
+            if (clampedRow != item.row || clampedCol != item.col) {
+                relocate(item, item.page, clampedRow, clampedCol)
+            } else {
+                item
+            }
+        }
+        current.copy(
+            gridColumns = safeCols,
+            gridRows = safeRows,
+            homeLayout = current.homeLayout.copy(
+                columns = safeCols,
+                rows = safeRows,
+                items = clampedItems,
+            ),
         )
     }
     fun updateShowDock(show: Boolean) = updatePref { it.copy(showDock = show) }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -90,9 +91,11 @@ fun Modifier.liquidGlassBlur(
     if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radius.value <= 0.5f) {
         return@composed this
     }
-    val radiusPx = with(LocalDensity.current) { radius.toPx() }
+    val radiusPx = with(LocalDensity.current) { radius.toPx() }.coerceAtLeast(1f)
+    val cachedEffect = remember(radiusPx) { createBlurComposeEffect(radiusPx) }
+    if (cachedEffect == null) return@composed this
     this.graphicsLayer {
-        renderEffect = createBlurComposeEffect(radiusPx)
+        renderEffect = cachedEffect
     }
 }
 
@@ -105,15 +108,17 @@ fun Modifier.liquidGlassRefraction(
         return@composed this
     }
     val cornerPx = with(LocalDensity.current) { cornerRadius.toPx() }
-    val shader = remember { RuntimeShader(GLASS_REFRACTION_AGSL) }
+    val shader = remember { createRuntimeShaderSafely(GLASS_REFRACTION_AGSL) } ?: return@composed this
     this.graphicsLayer {
         if (size.width > 2f && size.height > 2f) {
-            shader.setFloatUniform("resolution", size.width, size.height)
-            shader.setFloatUniform("strength", strength.coerceIn(0f, 1f))
-            shader.setFloatUniform("cornerRadius", cornerPx)
-            renderEffect = AndroidRenderEffect
-                .createRuntimeShaderEffect(shader, "content")
-                .asComposeRenderEffect()
+            runCatching {
+                shader.setFloatUniform("resolution", size.width, size.height)
+                shader.setFloatUniform("strength", strength.coerceIn(0f, 1f))
+                shader.setFloatUniform("cornerRadius", cornerPx)
+                renderEffect = AndroidRenderEffect
+                    .createRuntimeShaderEffect(shader, "content")
+                    .asComposeRenderEffect()
+            }
         }
     }
 }
@@ -126,21 +131,29 @@ fun Modifier.liquidGlassRippleEffect(
     if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || progress <= 0.001f || progress >= 0.999f) {
         return@composed this
     }
-    val shader = remember { RuntimeShader(GLASS_RIPPLE_AGSL) }
+    val shader = remember { createRuntimeShaderSafely(GLASS_RIPPLE_AGSL) } ?: return@composed this
     this.graphicsLayer {
         if (size.width > 2f && size.height > 2f) {
-            shader.setFloatUniform("resolution", size.width, size.height)
-            shader.setFloatUniform("origin", origin.x, origin.y)
-            shader.setFloatUniform("progress", progress)
-            renderEffect = AndroidRenderEffect
-                .createRuntimeShaderEffect(shader, "content")
-                .asComposeRenderEffect()
+            runCatching {
+                shader.setFloatUniform("resolution", size.width, size.height)
+                shader.setFloatUniform("origin", origin.x, origin.y)
+                shader.setFloatUniform("progress", progress)
+                renderEffect = AndroidRenderEffect
+                    .createRuntimeShaderEffect(shader, "content")
+                    .asComposeRenderEffect()
+            }
         }
     }
 }
 
 @RequiresApi(Build.VERSION_CODES.S)
-private fun createBlurComposeEffect(radiusPx: Float) =
-    AndroidRenderEffect
-        .createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
-        .asComposeRenderEffect()
+private fun createBlurComposeEffect(radiusPx: Float): ComposeRenderEffect? =
+    runCatching {
+        AndroidRenderEffect
+            .createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+            .asComposeRenderEffect()
+    }.getOrNull()
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun createRuntimeShaderSafely(agslSource: String): RuntimeShader? =
+    runCatching { RuntimeShader(agslSource) }.getOrNull()

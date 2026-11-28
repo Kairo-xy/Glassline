@@ -11,8 +11,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -30,16 +33,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glassline.core.glass.GlassSprings
 import app.glassline.core.glass.GlasslineTheme
-import app.glassline.core.glass.liquidGlassBlur
 import app.glassline.core.model.AppCategory
 import app.glassline.core.model.GestureAction
 import app.glassline.core.model.GestureBinding
 import app.glassline.core.model.GlassWidgetKind
 import app.glassline.launcher.system.ParallaxTilt
+import kotlinx.coroutines.flow.StateFlow
 import app.glassline.launcher.ui.LauncherOverlay
 import app.glassline.launcher.ui.LauncherViewModel
 import app.glassline.launcher.ui.drawer.AppDrawerSheet
@@ -68,14 +74,22 @@ class MainActivity : ComponentActivity() {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                 }
                 pendingWidgetId = widgetId
-                appWidgetConfigureLauncher.launch(cfgIntent)
+                val launched = runCatching { appWidgetConfigureLauncher.launch(cfgIntent) }.isSuccess
+                if (!launched) {
+                    widgetHost.deleteWidgetId(widgetId)
+                    pendingWidgetId = -1
+                    viewModel.showStatus("Unable to open widget configuration")
+                }
             } else {
                 viewModel.addGlassWidget(GlassWidgetKind.ANDROID_APP_WIDGET, androidWidgetId = widgetId)
+                pendingWidgetId = -1
             }
-        } else if (widgetId != -1) {
-            widgetHost.deleteWidgetId(widgetId)
+        } else {
+            if (widgetId != -1) {
+                widgetHost.deleteWidgetId(widgetId)
+            }
+            pendingWidgetId = -1
         }
-        pendingWidgetId = -1
     }
 
     private val appWidgetConfigureLauncher = registerForActivityResult(
@@ -105,9 +119,25 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val tilt by container.motionSensors.tilt.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var isForeground by remember {
+                mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+            }
 
-            val needSensors = !state.settings.reducedMotion &&
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> isForeground = true
+                        Lifecycle.Event.ON_STOP -> isForeground = false
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            val needSensors = isForeground &&
+                !state.settings.reducedMotion &&
                 (state.settings.gyroParallaxEnabled ||
                     state.settings.shakeToShuffleEnabled ||
                     state.activeOverlay == LauncherOverlay.MARBLE_GAME)
@@ -121,9 +151,12 @@ class MainActivity : ComponentActivity() {
                 onDispose { container.motionSensors.stop() }
             }
 
-            LaunchedEffect(state.settings.shakeToShuffleEnabled, state.activeOverlay) {
+            LaunchedEffect(isForeground, state.settings.shakeToShuffleEnabled, state.activeOverlay) {
                 container.motionSensors.shakeEvents.collect {
-                    if (state.settings.shakeToShuffleEnabled && state.activeOverlay == LauncherOverlay.NONE) {
+                    if (isForeground &&
+                        state.settings.shakeToShuffleEnabled &&
+                        state.activeOverlay == LauncherOverlay.NONE
+                    ) {
                         viewModel.shakeShuffleLayout()
                     }
                 }
@@ -132,9 +165,9 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(state.activeOverlay, state.settings.glassIntensity) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val blurPx = if (state.activeOverlay != LauncherOverlay.NONE) {
-                        (32 + state.settings.glassIntensity * 48).toInt()
+                        (28 + state.settings.glassIntensity * 44).toInt()
                     } else {
-                        (state.settings.glassIntensity * 14).toInt()
+                        0
                     }
                     runCatching { window.setBackgroundBlurRadius(blurPx) }
                 }
@@ -149,32 +182,61 @@ class MainActivity : ComponentActivity() {
             ) {
                 LauncherRoot(
                     state = state,
-                    tilt = tilt,
+                    tiltFlow = container.motionSensors.tilt,
                     viewModel = viewModel,
                     container = container,
                     onPickSystemWidget = {
+                        if (!container.widgetHostController.hasAvailableWidgets()) {
+                            viewModel.showStatus("No system Android widgets available on this device")
+                            return@LauncherRoot
+                        }
                         val allocated = container.widgetHostController.allocateWidgetId()
+                        if (allocated == AppWidgetManager.INVALID_APPWIDGET_ID) {
+                            viewModel.showStatus("Widget host unavailable on this device")
+                            return@LauncherRoot
+                        }
                         pendingWidgetId = allocated
-                        appWidgetPickLauncher.launch(container.widgetHostController.buildPickIntent(allocated))
+                        val launched = runCatching {
+                            appWidgetPickLauncher.launch(container.widgetHostController.buildPickIntent(allocated))
+                        }.isSuccess
+                        if (!launched) {
+                            container.widgetHostController.deleteWidgetId(allocated)
+                            pendingWidgetId = -1
+                            viewModel.showStatus("System widget picker is not available")
+                        }
                     },
                     onRequestDeviceAdmin = {
-                        deviceAdminLauncher.launch(container.systemActions.buildDeviceAdminActivationIntent())
+                        runCatching {
+                            deviceAdminLauncher.launch(container.systemActions.buildDeviceAdminActivationIntent())
+                        }.onFailure {
+                            viewModel.showStatus("Device Admin settings unavailable on this device")
+                        }
                     },
                 )
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Pressing Home returns cleanly to the main desktop canvas
+        viewModel.closeOverlays()
+    }
+
     override fun onStart() {
         super.onStart()
         val container = (application as GlasslineApplication).container
         container.widgetHostController.startListening()
+        container.wallpaperTintRepository.refresh()
         viewModel.refreshToggles()
         viewModel.refreshCalendarEvents()
     }
 
     override fun onStop() {
-        (application as GlasslineApplication).container.widgetHostController.stopListening()
+        val container = (application as GlasslineApplication).container
+        container.motionSensors.stop()
+        container.widgetHostController.stopListening()
         super.onStop()
     }
 }
@@ -182,7 +244,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LauncherRoot(
     state: app.glassline.launcher.ui.LauncherUiState,
-    tilt: ParallaxTilt,
+    tiltFlow: StateFlow<ParallaxTilt>,
     viewModel: LauncherViewModel,
     container: AppContainer,
     onPickSystemWidget: () -> Unit,
@@ -234,8 +296,20 @@ private fun LauncherRoot(
         }
     }
 
-    val blurUnderlyingHome = state.activeOverlay != LauncherOverlay.NONE
+    val overlayOpen = state.activeOverlay != LauncherOverlay.NONE
     val reducedMotion = state.settings.reducedMotion
+
+    // Silky GPU-only depth recession when any overlay opens (zero full-screen blur lag!)
+    val homeScale by animateFloatAsState(
+        targetValue = if (overlayOpen && !reducedMotion) 0.92f else 1.0f,
+        animationSpec = GlassSprings.drawer(reducedMotion),
+        label = "homeDepthScale",
+    )
+    val homeAlpha by animateFloatAsState(
+        targetValue = if (overlayOpen) 0.0f else 1.0f,
+        animationSpec = GlassSprings.drawer(reducedMotion),
+        label = "homeDepthAlpha",
+    )
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -248,7 +322,7 @@ private fun LauncherRoot(
         ) {
             HomeScreen(
                 state = state,
-                tilt = tilt,
+                tiltFlow = tiltFlow,
                 widgetHostController = container.widgetHostController,
                 quickToggles = container.quickToggles,
                 onLaunchApp = viewModel::launchApp,
@@ -267,6 +341,8 @@ private fun LauncherRoot(
                 onResizeWidget = viewModel::resizeWidget,
                 onUpdateQuickNote = viewModel::updateQuickNote,
                 onAddHomePage = viewModel::addHomePage,
+                onRemoveEmptyHomePage = viewModel::removeEmptyHomePage,
+                onOpenWallpaperPicker = container.systemActions::openWallpaperPicker,
                 onToggleFocusMode = viewModel::toggleFocusMode,
                 onUndoShuffle = viewModel::undoShuffleLayout,
                 onCalendarPermissionGranted = viewModel::refreshCalendarEvents,
@@ -284,19 +360,22 @@ private fun LauncherRoot(
                     if (overlay == LauncherOverlay.DRAWER) initialDrawerCategory = null
                     viewModel.openOverlay(overlay)
                 },
-                modifier = Modifier.liquidGlassBlur(
-                    radius = (18f * state.settings.glassIntensity).dp,
-                    enabled = blurUnderlyingHome,
-                ),
+                modifier = Modifier.graphicsLayer {
+                    scaleX = homeScale
+                    scaleY = homeScale
+                    alpha = homeAlpha
+                },
             )
 
             // Liquid App Drawer
             AnimatedVisibility(
                 visible = state.activeOverlay == LauncherOverlay.DRAWER,
                 enter = fadeIn(GlassSprings.drawer(reducedMotion)) +
-                    slideInVertically(GlassSprings.drawer(reducedMotion)) { it / 6 },
+                    scaleIn(GlassSprings.drawer(reducedMotion), initialScale = 0.94f) +
+                    slideInVertically(GlassSprings.drawer(reducedMotion)) { it / 10 },
                 exit = fadeOut(GlassSprings.drawer(reducedMotion)) +
-                    slideOutVertically(GlassSprings.drawer(reducedMotion)) { it / 6 },
+                    scaleOut(GlassSprings.drawer(reducedMotion), targetScale = 0.95f) +
+                    slideOutVertically(GlassSprings.drawer(reducedMotion)) { it / 10 },
             ) {
                 AppDrawerSheet(
                     state = state,
@@ -327,9 +406,11 @@ private fun LauncherRoot(
             AnimatedVisibility(
                 visible = state.activeOverlay == LauncherOverlay.SEARCH,
                 enter = fadeIn(GlassSprings.drawer(reducedMotion)) +
-                    slideInVertically(GlassSprings.drawer(reducedMotion)) { it / 8 },
+                    scaleIn(GlassSprings.drawer(reducedMotion), initialScale = 0.95f) +
+                    slideInVertically(GlassSprings.drawer(reducedMotion)) { it / 12 },
                 exit = fadeOut(GlassSprings.drawer(reducedMotion)) +
-                    slideOutVertically(GlassSprings.drawer(reducedMotion)) { it / 8 },
+                    scaleOut(GlassSprings.drawer(reducedMotion), targetScale = 0.96f) +
+                    slideOutVertically(GlassSprings.drawer(reducedMotion)) { it / 12 },
             ) {
                 UnifiedSearchOverlay(
                     state = state,
@@ -350,8 +431,10 @@ private fun LauncherRoot(
             // Settings with Live Glass Preview & Theme Packs Carousel
             AnimatedVisibility(
                 visible = state.activeOverlay == LauncherOverlay.SETTINGS,
-                enter = fadeIn(GlassSprings.drawer(reducedMotion)),
-                exit = fadeOut(GlassSprings.drawer(reducedMotion)),
+                enter = fadeIn(GlassSprings.drawer(reducedMotion)) +
+                    scaleIn(GlassSprings.drawer(reducedMotion), initialScale = 0.95f),
+                exit = fadeOut(GlassSprings.drawer(reducedMotion)) +
+                    scaleOut(GlassSprings.drawer(reducedMotion), targetScale = 0.96f),
             ) {
                 SettingsScreen(
                     state = state,
@@ -360,9 +443,11 @@ private fun LauncherRoot(
                     onOpenQrPairing = { viewModel.openOverlay(LauncherOverlay.PAIRING) },
                     onThemeModeChange = viewModel::updateThemeMode,
                     onThemePackChange = viewModel::updateThemePack,
-                    onGlassIntensityChange = viewModel::updateGlassIntensity,
+                    onGlassIntensityPreview = viewModel::previewGlassIntensity,
+                    onGlassIntensityCommit = { viewModel.commitGlassIntensity() },
                     onRefractionChange = viewModel::updateRefractionEnabled,
-                    onGrainChange = viewModel::updateGrainOpacity,
+                    onGrainPreview = viewModel::previewGrainOpacity,
+                    onGrainCommit = { viewModel.commitGrainOpacity() },
                     onWallpaperTintChange = viewModel::updateWallpaperTint,
                     onHapticsChange = viewModel::updateHaptics,
                     onReducedMotionChange = viewModel::updateReducedMotion,
@@ -390,8 +475,10 @@ private fun LauncherRoot(
             // Encrypted QR Device Pairing
             AnimatedVisibility(
                 visible = state.activeOverlay == LauncherOverlay.PAIRING,
-                enter = fadeIn(GlassSprings.drawer(reducedMotion)),
-                exit = fadeOut(GlassSprings.drawer(reducedMotion)),
+                enter = fadeIn(GlassSprings.drawer(reducedMotion)) +
+                    scaleIn(GlassSprings.drawer(reducedMotion), initialScale = 0.95f),
+                exit = fadeOut(GlassSprings.drawer(reducedMotion)) +
+                    scaleOut(GlassSprings.drawer(reducedMotion), targetScale = 0.96f),
             ) {
                 QrPairingScreen(
                     onClose = { viewModel.openOverlay(LauncherOverlay.SETTINGS) },
@@ -403,11 +490,13 @@ private fun LauncherRoot(
             // Hidden Glass Marble Mini Game
             AnimatedVisibility(
                 visible = state.activeOverlay == LauncherOverlay.MARBLE_GAME,
-                enter = fadeIn(GlassSprings.morph(reducedMotion)),
-                exit = fadeOut(GlassSprings.morph(reducedMotion)),
+                enter = fadeIn(GlassSprings.morph(reducedMotion)) +
+                    scaleIn(GlassSprings.morph(reducedMotion), initialScale = 0.92f),
+                exit = fadeOut(GlassSprings.morph(reducedMotion)) +
+                    scaleOut(GlassSprings.morph(reducedMotion), targetScale = 0.94f),
             ) {
                 GlassMarbleGame(
-                    tilt = tilt,
+                    tiltFlow = tiltFlow,
                     onClose = viewModel::closeOverlays,
                 )
             }

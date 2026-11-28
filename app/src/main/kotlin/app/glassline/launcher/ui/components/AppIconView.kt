@@ -41,12 +41,18 @@ import app.glassline.launcher.GlasslineApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private object AppIconMemoryCache {
+internal object AppIconMemoryCache {
     private val cache = object : LruCache<String, ImageBitmap>(220) {}
 
     fun get(key: String): ImageBitmap? = cache.get(key)
     fun put(key: String, bitmap: ImageBitmap) {
         cache.put(key, bitmap)
+    }
+
+    fun evictPackage(packageName: String) {
+        val prefix = "$packageName/"
+        val keys = cache.snapshot().keys.filter { it.startsWith(prefix) }
+        keys.forEach { cache.remove(it) }
     }
 }
 
@@ -89,14 +95,16 @@ fun AppIconTile(
         }
     }
 
-    val shape = maskShape.toComposeShape()
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(
-            glass.specularTopLeft.copy(alpha = 0.48f),
-            Color.Transparent,
-            glass.specularBottomRight,
-        ),
-    )
+    val shape = remember(maskShape) { maskShape.toComposeShape() }
+    val rimBrush = remember(glass) {
+        Brush.linearGradient(
+            colors = listOf(
+                glass.specularTopLeft.copy(alpha = 0.40f),
+                Color.Transparent,
+                glass.specularBottomRight.copy(alpha = 0.25f),
+            ),
+        )
+    }
 
     val semanticsLabel = if (badgeCount > 0) "$label, $badgeCount notifications" else label
 
@@ -110,8 +118,8 @@ fun AppIconTile(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(glass.surfaceBaseColor.copy(alpha = 0.25f))
-                .border(0.75.dp, rimBrush, shape),
+                .background(glass.surfaceBaseColor.copy(alpha = 0.14f))
+                .border(0.6.dp, rimBrush, shape),
             contentAlignment = Alignment.Center,
         ) {
             val bmp = imageBitmap
@@ -120,6 +128,7 @@ fun AppIconTile(
                     bitmap = bmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -148,7 +157,7 @@ fun AppIconTile(
                     text = badgeText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0A0F1A),
+                    color = glass.onAccentColor,
                 )
             }
         }

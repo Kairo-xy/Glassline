@@ -1,7 +1,10 @@
 package app.glassline.launcher.ui.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import app.glassline.core.glass.GlassCard
 import app.glassline.core.glass.GlassHapticKind
 import app.glassline.core.glass.LocalGlassConfig
+import app.glassline.core.glass.glassPressScale
 import app.glassline.core.glass.performGlassHaptic
 import app.glassline.core.model.AppEntry
 import app.glassline.core.model.AppKey
@@ -67,6 +72,7 @@ fun AmbientPage(
     onOpenSearch: () -> Unit,
     onCalendarPermissionGranted: () -> Unit,
     onSelectMoodTheme: (ThemePack, Float) -> Unit,
+    onLongPressFreeSpace: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassConfig.current
@@ -85,8 +91,8 @@ fun AmbientPage(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Quick Toggles Row (Wi-Fi, Bluetooth, Flashlight, Focus Mode)
         item(key = "quick_toggles") {
@@ -173,12 +179,17 @@ fun AmbientPage(
                                 }
                                 val dimmed = settings.focusModeEnabled &&
                                     app.key.id in settings.distractingAppKeys
+                                val interactionSource = remember { MutableInteractionSource() }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .width(58.dp)
+                                        .width(56.dp)
+                                        .glassPressScale(interactionSource, 0.90f, glass.reducedMotion)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
+                                        .clickable(
+                                            interactionSource = interactionSource,
+                                            indication = null,
+                                        ) {
                                             view.performGlassHaptic(GlassHapticKind.TAP, glass.hapticsEnabled)
                                             onLaunchApp(app.key)
                                         }
@@ -191,7 +202,7 @@ fun AmbientPage(
                                         iconPackPackage = settings.appOverrides[app.key.id]?.customIconPackPackage
                                             ?: settings.iconPackPackage,
                                         maskShape = settings.iconMaskShape,
-                                        size = 46.dp,
+                                        size = 44.dp,
                                         badgeCount = badge,
                                         dimmedForFocus = dimmed,
                                     )
@@ -212,21 +223,55 @@ fun AmbientPage(
         }
 
         // Resizable Glass Widgets
-        items(settings.homeLayout.widgetPageWidgets, key = { it.id }) { widget ->
-            GlassWidgetCard(
-                widget = widget,
-                editMode = widgetEditMode,
-                upcomingEvents = state.upcomingEvents,
-                widgetHostController = widgetHostController,
-                onRemove = { onRemoveWidget(widget.id) },
-                onResize = { delta -> onResizeWidget(widget.id, delta) },
-                onUpdateNote = { onUpdateQuickNote(widget.id, it) },
-                onOpenSearch = onOpenSearch,
-                onLongPressClock = {
-                    view.performGlassHaptic(GlassHapticKind.LONG_PRESS, glass.hapticsEnabled)
-                    showMoodPicker = true
-                },
-                onCalendarPermissionGranted = onCalendarPermissionGranted,
+        if (settings.homeLayout.widgetPageWidgets.isEmpty()) {
+            item(key = "empty_widgets") {
+                GlassCard(
+                    cornerRadius = 24.dp,
+                    elevated = false,
+                    accessibilityLabel = "No widgets added",
+                ) {
+                    Text(
+                        text = "No widgets on Ambient Page yet. Tap + in the top bar to add a Glass or system widget.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glass.contentSecondary,
+                        modifier = Modifier.padding(18.dp),
+                    )
+                }
+            }
+        } else {
+            items(settings.homeLayout.widgetPageWidgets, key = { it.id }) { widget ->
+                GlassWidgetCard(
+                    widget = widget,
+                    editMode = widgetEditMode,
+                    upcomingEvents = state.upcomingEvents,
+                    widgetHostController = widgetHostController,
+                    onRemove = { onRemoveWidget(widget.id) },
+                    onResize = { delta -> onResizeWidget(widget.id, delta) },
+                    onUpdateNote = { onUpdateQuickNote(widget.id, it) },
+                    onOpenSearch = onOpenSearch,
+                    onLongPressClock = {
+                        view.performGlassHaptic(GlassHapticKind.LONG_PRESS, glass.hapticsEnabled)
+                        showMoodPicker = true
+                    },
+                    onCalendarPermissionGranted = onCalendarPermissionGranted,
+                )
+            }
+        }
+
+        // Free-space area below widgets so long-pressing empty space opens Customize Home
+        item(key = "ambient_free_space") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(96.dp)
+                    .pointerInput(glass.hapticsEnabled) {
+                        detectTapGestures(
+                            onLongPress = {
+                                view.performGlassHaptic(GlassHapticKind.LONG_PRESS, glass.hapticsEnabled)
+                                onLongPressFreeSpace()
+                            },
+                        )
+                    },
             )
         }
     }
@@ -250,11 +295,17 @@ private fun QuickToggleChip(
     onClick: () -> Unit,
 ) {
     val glass = LocalGlassConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
+            .glassPressScale(interactionSource, 0.90f, glass.reducedMotion)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Icon(

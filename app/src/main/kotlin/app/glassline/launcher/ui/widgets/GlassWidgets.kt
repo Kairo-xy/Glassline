@@ -11,6 +11,7 @@ import android.os.StatFs
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -67,7 +68,9 @@ import app.glassline.core.model.GlassWidgetKind
 import app.glassline.core.model.HomeItem
 import app.glassline.core.model.SearchResult
 import app.glassline.launcher.system.WidgetHostController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -88,13 +91,18 @@ fun GlassWidgetCard(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassConfig.current
-    val minHeight = (widget.spanRows.coerceIn(1, 4) * 76).dp
+    val extraRows = (widget.spanRows - widget.kind.defaultSpanRows).coerceAtLeast(0)
+    val minHeight = when {
+        widget.kind == GlassWidgetKind.ANDROID_APP_WIDGET -> (widget.spanRows.coerceIn(1, 4) * 76).dp
+        extraRows > 0 -> (96 + extraRows * 56).dp
+        else -> 0.dp
+    }
 
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = minHeight),
-        cornerRadius = 26.dp,
+            .then(if (minHeight > 0.dp) Modifier.heightIn(min = minHeight) else Modifier),
+        cornerRadius = 24.dp,
         elevated = true,
         accessibilityLabel = widget.kind.displayName,
     ) {
@@ -265,7 +273,14 @@ private fun WeatherHorizonWidgetContent() {
 private fun BatteryAndStorageRingsContent() {
     val context = LocalContext.current
     val glass = LocalGlassConfig.current
-    val stats = remember { readSystemStats(context) }
+    var stats by remember { mutableStateOf(SystemStats()) }
+
+    LaunchedEffect(context) {
+        while (true) {
+            stats = withContext(Dispatchers.IO) { readSystemStats(context) }
+            delay(30_000L)
+        }
+    }
 
     Row(
         modifier = Modifier
@@ -314,6 +329,12 @@ private fun RingGauge(
     textColor: Color,
     subColor: Color,
 ) {
+    val glass = LocalGlassConfig.current
+    val animatedSweep by animateFloatAsState(
+        targetValue = fraction.coerceIn(0.03f, 1f) * 360f,
+        animationSpec = app.glassline.core.glass.GlassSprings.morph(glass.reducedMotion),
+        label = "ringSweep",
+    )
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(modifier = Modifier.size(54.dp), contentAlignment = Alignment.Center) {
             Canvas(modifier = Modifier.size(54.dp)) {
@@ -328,7 +349,7 @@ private fun RingGauge(
                 drawArc(
                     color = ringColor,
                     startAngle = -90f,
-                    sweepAngle = (fraction.coerceIn(0.02f, 1f) * 360f),
+                    sweepAngle = animatedSweep,
                     useCenter = false,
                     style = stroke,
                 )
@@ -434,14 +455,22 @@ private fun CalendarUpcomingWidgetContent(
         if (granted) onPermissionGranted()
     }
 
-    val nextAlarmText = remember {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val next = alarmManager.nextAlarmClock
-        if (next != null) {
-            val zdt = Instant.ofEpochMilli(next.triggerTime).atZone(ZoneId.systemDefault())
-            zdt.format(DateTimeFormatter.ofPattern("EEE HH:mm", Locale.getDefault()))
-        } else {
-            "No alarm set"
+    var nextAlarmText by remember { mutableStateOf("No alarm set") }
+    LaunchedEffect(context) {
+        while (true) {
+            nextAlarmText = withContext(Dispatchers.IO) {
+                runCatching {
+                    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    val next = alarmManager?.nextAlarmClock
+                    if (next != null) {
+                        val zdt = Instant.ofEpochMilli(next.triggerTime).atZone(ZoneId.systemDefault())
+                        zdt.format(DateTimeFormatter.ofPattern("EEE HH:mm", Locale.getDefault()))
+                    } else {
+                        "No alarm set"
+                    }
+                }.getOrDefault("No alarm set")
+            }
+            delay(60_000L)
         }
     }
 
@@ -592,34 +621,46 @@ private fun AndroidAppWidgetContent(
 }
 
 private data class SystemStats(
-    val batteryPct: Int,
-    val isCharging: Boolean,
-    val freeRamGb: String,
-    val ramUsedFraction: Float,
-    val freeStorageGb: String,
-    val storageUsedFraction: Float,
+    val batteryPct: Int = 0,
+    val isCharging: Boolean = false,
+    val freeRamGb: String = "--",
+    val ramUsedFraction: Float = 0.02f,
+    val freeStorageGb: String = "--",
+    val storageUsedFraction: Float = 0.02f,
 )
 
 private fun readSystemStats(context: Context): SystemStats {
-    val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-    val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
-    val charging = bm.isCharging
+    val (pct, charging) = runCatching {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val capacity = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+        capacity to (bm?.isCharging ?: false)
+    }.getOrDefault(0 to false)
 
-    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-    val memInfo = ActivityManager.MemoryInfo()
-    am.getMemoryInfo(memInfo)
-    val freeRam = String.format(Locale.US, "%.1f", memInfo.availMem / (1024.0 * 1024.0 * 1024.0))
-    val ramUsed = if (memInfo.totalMem > 0) {
-        1f - (memInfo.availMem.toFloat() / memInfo.totalMem.toFloat())
-    } else {
-        0.5f
-    }
+    val (freeRam, ramUsed) = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        if (am != null) {
+            am.getMemoryInfo(memInfo)
+            val free = String.format(Locale.US, "%.1f", memInfo.availMem / (1024.0 * 1024.0 * 1024.0))
+            val used = if (memInfo.totalMem > 0) {
+                1f - (memInfo.availMem.toFloat() / memInfo.totalMem.toFloat())
+            } else {
+                0.5f
+            }
+            free to used
+        } else {
+            "--" to 0.02f
+        }
+    }.getOrDefault("--" to 0.02f)
 
-    val stat = StatFs(Environment.getDataDirectory().path)
-    val totalBytes = stat.totalBytes.coerceAtLeast(1L)
-    val freeBytes = stat.availableBytes
-    val freeStorage = String.format(Locale.US, "%.0f", freeBytes / (1024.0 * 1024.0 * 1024.0))
-    val storageUsed = 1f - (freeBytes.toFloat() / totalBytes.toFloat())
+    val (freeStorage, storageUsed) = runCatching {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val totalBytes = stat.totalBytes.coerceAtLeast(1L)
+        val freeBytes = stat.availableBytes
+        val free = String.format(Locale.US, "%.0f", freeBytes / (1024.0 * 1024.0 * 1024.0))
+        val used = 1f - (freeBytes.toFloat() / totalBytes.toFloat())
+        free to used
+    }.getOrDefault("--" to 0.02f)
 
     return SystemStats(
         batteryPct = pct,

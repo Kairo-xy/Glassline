@@ -11,9 +11,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.palette.graphics.Palette
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class WallpaperTintPalette(
     val primaryArgb: Int = 0xFF4F8EF7.toInt(),
@@ -24,18 +29,27 @@ data class WallpaperTintPalette(
 
 class WallpaperTintRepository(private val context: Context) {
 
-    private val wallpaperManager = WallpaperManager.getInstance(context)
-    private val _palette = MutableStateFlow(sampleCurrentPalette())
+    private val wallpaperManager: WallpaperManager? = runCatching {
+        WallpaperManager.getInstance(context)
+    }.getOrNull()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _palette = MutableStateFlow(WallpaperTintPalette())
     val palette: StateFlow<WallpaperTintPalette> = _palette.asStateFlow()
 
     private val colorsListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
         WallpaperManager.OnColorsChangedListener { colors, which ->
             if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
-                _palette.value = colors?.toTintPalette() ?: sampleCurrentPalette()
+                if (colors != null) {
+                    _palette.value = colors.toTintPalette()
+                } else {
+                    refresh()
+                }
             }
         }.also { listener ->
             runCatching {
-                wallpaperManager.addOnColorsChangedListener(
+                wallpaperManager?.addOnColorsChangedListener(
                     listener,
                     Handler(Looper.getMainLooper()),
                 )
@@ -45,44 +59,57 @@ class WallpaperTintRepository(private val context: Context) {
         null
     }
 
+    init {
+        refresh()
+    }
+
     fun refresh() {
-        _palette.value = sampleCurrentPalette()
+        scope.launch {
+            _palette.value = sampleCurrentPalette()
+        }
     }
 
     @SuppressLint("MissingPermission")
     private fun sampleCurrentPalette(): WallpaperTintPalette {
+        val wm = wallpaperManager ?: return WallpaperTintPalette()
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             val colors = runCatching {
-                wallpaperManager.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
             }.getOrNull()
             if (colors != null) {
                 return colors.toTintPalette()
             }
         }
 
-        // API 26 fallback via peekDrawable + Palette (wrapped safely if permission is restricted)
-        val drawable = runCatching { wallpaperManager.peekDrawable() }.getOrNull()
+        // API 26 fallback (or OEMs returning null WallpaperColors) via peekDrawable + Palette.
+        // Wrapped safely in case wallpaper read permission is unavailable on Android 13+.
+        val drawable = runCatching { wm.peekDrawable() }.getOrNull()
         if (drawable != null) {
-            val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                Bitmap.createScaledBitmap(drawable.bitmap, 96, 96, true)
-            } else {
-                Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { bmp ->
-                    val canvas = Canvas(bmp)
-                    drawable.setBounds(0, 0, 96, 96)
-                    drawable.draw(canvas)
+            return runCatching {
+                val scaled: Bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
+                    Bitmap.createScaledBitmap(drawable.bitmap, 96, 96, true)
+                } else {
+                    Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { bmp ->
+                        val canvas = Canvas(bmp)
+                        drawable.setBounds(0, 0, 96, 96)
+                        drawable.draw(canvas)
+                    }
                 }
-            }
-            val pal = Palette.from(bitmap).generate()
-            val primary = pal.getVibrantColor(pal.getDominantColor(0xFF4F8EF7.toInt()))
-            val secondary = pal.getLightVibrantColor(pal.getMutedColor(0xFF8AB4F8.toInt()))
-            val tertiary = pal.getDarkMutedColor(0xFF1D2B44.toInt())
-            val isLight = isColorLight(primary)
-            return WallpaperTintPalette(
-                primaryArgb = primary,
-                secondaryArgb = secondary,
-                tertiaryArgb = tertiary,
-                supportsDarkText = isLight,
-            )
+                val pal = Palette.from(scaled).generate()
+                if (drawable !is BitmapDrawable || scaled !== drawable.bitmap) {
+                    scaled.recycle()
+                }
+                val primary = pal.getVibrantColor(pal.getDominantColor(0xFF4F8EF7.toInt()))
+                val secondary = pal.getLightVibrantColor(pal.getMutedColor(0xFF8AB4F8.toInt()))
+                val tertiary = pal.getDarkMutedColor(0xFF1D2B44.toInt())
+                WallpaperTintPalette(
+                    primaryArgb = primary,
+                    secondaryArgb = secondary,
+                    tertiaryArgb = tertiary,
+                    supportsDarkText = isColorLight(primary),
+                )
+            }.getOrDefault(WallpaperTintPalette())
         }
         return WallpaperTintPalette()
     }
@@ -116,7 +143,8 @@ class WallpaperTintRepository(private val context: Context) {
     fun dispose() {
         val listener = colorsListener
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && listener is WallpaperManager.OnColorsChangedListener) {
-            runCatching { wallpaperManager.removeOnColorsChangedListener(listener) }
+            runCatching { wallpaperManager?.removeOnColorsChangedListener(listener) }
         }
+        scope.cancel()
     }
 }

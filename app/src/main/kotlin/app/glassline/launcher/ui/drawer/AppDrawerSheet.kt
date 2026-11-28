@@ -1,10 +1,17 @@
 package app.glassline.launcher.ui.drawer
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +41,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -71,6 +78,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -79,7 +88,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glassline.core.glass.GlassCard
 import app.glassline.core.glass.GlassHapticKind
+import app.glassline.core.glass.GlassSprings
 import app.glassline.core.glass.LocalGlassConfig
+import app.glassline.core.glass.glassPressScale
 import app.glassline.core.glass.performGlassHaptic
 import app.glassline.core.model.AppCategory
 import app.glassline.core.model.AppEntry
@@ -361,58 +372,99 @@ fun AppDrawerSheet(
                 }
             }
 
-            // Grid + Right-edge Alphabet Scroller
-            Box(
+            // Grid + Right-edge Alphabet Scroller with fluid category transition
+            AnimatedContent(
+                targetState = selectedFilter,
+                transitionSpec = {
+                    (fadeIn(GlassSprings.drawer(settings.reducedMotion)) +
+                        slideInVertically(GlassSprings.drawer(settings.reducedMotion)) { it / 28 }) togetherWith
+                        (fadeOut(GlassSprings.drawer(settings.reducedMotion)) +
+                            slideOutVertically(GlassSprings.drawer(settings.reducedMotion)) { -it / 36 })
+                },
+                label = "drawerCategorySwap",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(4),
-                    contentPadding = PaddingValues(start = 14.dp, end = 34.dp, top = 8.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(visibleApps, key = { it.key.id }) { app ->
-                        var menuOpen by remember { mutableStateOf(false) }
-                        val badge = if (settings.showNotificationBadges) {
-                            state.notificationCounts[app.key.packageName] ?: 0
-                        } else {
-                            0
+            ) { _ ->
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (visibleApps.isEmpty()) {
+                        val emptyMessage = when {
+                            filterQuery.isNotBlank() -> "No apps matching \"$filterQuery\""
+                            selectedFilter == DrawerCategoryFilter.HiddenVault -> "No hidden apps in your vault yet."
+                            selectedFilter is DrawerCategoryFilter.Custom -> "No apps in this category yet. Long-press any app to move it here."
+                            state.allApps.isEmpty() -> "Loading installed apps…"
+                            else -> "No apps in this category."
                         }
-                        val dimmed = settings.focusModeEnabled && app.key.id in settings.distractingAppKeys
-                        val overridePack = settings.appOverrides[app.key.id]?.customIconPackPackage
-                            ?: settings.iconPackPackage
-
-                        Box(contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .combinedClickable(
-                                        onClick = {
-                                            view.performGlassHaptic(GlassHapticKind.BOUNCE, glass.hapticsEnabled)
-                                            onLaunchApp(app.key)
-                                        },
-                                        onLongClick = {
-                                            view.performGlassHaptic(GlassHapticKind.LONG_PRESS, glass.hapticsEnabled)
-                                            menuOpen = true
-                                        },
-                                    )
-                                    .padding(4.dp),
-                            ) {
-                                AppIconTile(
-                                    packageName = app.key.packageName,
-                                    className = app.key.className,
-                                    label = app.label,
-                                    iconPackPackage = overridePack,
-                                    maskShape = settings.iconMaskShape,
-                                    size = 52.dp,
-                                    badgeCount = badge,
-                                    dimmedForFocus = dimmed,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            GlassCard(cornerRadius = 22.dp, elevated = false) {
+                                Text(
+                                    text = emptyMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.contentSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                                 )
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(4),
+                            contentPadding = PaddingValues(start = 14.dp, end = 34.dp, top = 8.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(visibleApps, key = { it.key.id }) { app ->
+                                var menuOpen by remember { mutableStateOf(false) }
+                                val tileInteraction = remember { MutableInteractionSource() }
+                                val badge = if (settings.showNotificationBadges) {
+                                    state.notificationCounts[app.key.packageName] ?: 0
+                                } else {
+                                    0
+                                }
+                                val dimmed = settings.focusModeEnabled && app.key.id in settings.distractingAppKeys
+                                val overridePack = settings.appOverrides[app.key.id]?.customIconPackPackage
+                                    ?: settings.iconPackPackage
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.animateItem(),
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .glassPressScale(tileInteraction, 0.89f, settings.reducedMotion)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .combinedClickable(
+                                                interactionSource = tileInteraction,
+                                                indication = null,
+                                                onClick = {
+                                                    view.performGlassHaptic(GlassHapticKind.BOUNCE, glass.hapticsEnabled)
+                                                    onLaunchApp(app.key)
+                                                },
+                                                onLongClick = {
+                                                    view.performGlassHaptic(GlassHapticKind.LONG_PRESS, glass.hapticsEnabled)
+                                                    menuOpen = true
+                                                },
+                                            )
+                                            .padding(4.dp),
+                                    ) {
+                                        AppIconTile(
+                                            packageName = app.key.packageName,
+                                            className = app.key.className,
+                                            label = app.label,
+                                            iconPackPackage = overridePack,
+                                            maskShape = settings.iconMaskShape,
+                                            size = 48.dp,
+                                            badgeCount = badge,
+                                            dimmedForFocus = dimmed,
+                                        )
                                 Spacer(Modifier.height(5.dp))
                                 Text(
                                     text = app.label,
@@ -430,7 +482,7 @@ fun AppDrawerSheet(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Add to Home") },
-                                    leadingIcon = { Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.AddToHomeScreen, contentDescription = null) },
                                     onClick = {
                                         menuOpen = false
                                         onAddToHome(app)
@@ -500,47 +552,49 @@ fun AppDrawerSheet(
                                             onUninstallApp(app.key.packageName)
                                         },
                                     )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Alphabet Scroller Rail
-                AlphabetScrollerRail(
-                    alphabet = alphabet,
-                    activeLetter = activeLetter,
-                    onLetterSelected = { letter ->
-                        if (activeLetter != letter) {
-                            activeLetter = letter
-                            view.performGlassHaptic(GlassHapticKind.SNAP, glass.hapticsEnabled)
-                        }
-                        val targetIdx = letterIndices[letter]
-                        if (targetIdx != null) {
-                            scope.launch { gridState.scrollToItem(targetIdx) }
-                        }
-                    },
-                    onRelease = { activeLetter = null },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 6.dp),
-                )
+                        // Alphabet Scroller Rail
+                        AlphabetScrollerRail(
+                            alphabet = alphabet,
+                            activeLetter = activeLetter,
+                            onLetterSelected = { letter ->
+                                if (activeLetter != letter) {
+                                    activeLetter = letter
+                                    view.performGlassHaptic(GlassHapticKind.SNAP, glass.hapticsEnabled)
+                                }
+                                val targetIdx = letterIndices[letter]
+                                if (targetIdx != null) {
+                                    scope.launch { gridState.scrollToItem(targetIdx) }
+                                }
+                            },
+                            onRelease = { activeLetter = null },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 6.dp),
+                        )
 
-                activeLetter?.let { ch ->
-                    GlassCard(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(74.dp),
-                        cornerRadius = 24.dp,
-                        elevated = true,
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = ch.toString(),
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = glass.accentColor,
-                            )
+                        activeLetter?.let { ch ->
+                            GlassCard(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(74.dp),
+                                cornerRadius = 24.dp,
+                                elevated = true,
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = ch.toString(),
+                                        fontSize = 32.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = glass.accentColor,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -825,10 +879,10 @@ private fun AlphabetScrollerRail(
 
     Column(
         modifier = modifier
-            .fillMaxHeight(0.84f)
-            .width(24.dp)
+            .fillMaxHeight(0.92f)
+            .width(22.dp)
             .clip(CircleShape)
-            .background(glass.surfaceBaseColor.copy(alpha = 0.45f))
+            .background(glass.surfaceBaseColor.copy(alpha = 0.55f))
             .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
             .pointerInput(alphabet) {
                 detectVerticalDragGestures(
@@ -844,20 +898,31 @@ private fun AlphabetScrollerRail(
             }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
     ) {
         alphabet.forEach { letter ->
             val isSelected = activeLetter == letter
-            Text(
-                text = letter.toString(),
-                fontSize = if (isSelected) 11.sp else 9.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSelected) glass.accentColor else glass.contentSecondary,
-                modifier = Modifier.clickable {
-                    onLetterSelected(letter)
-                    onRelease()
-                },
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clickable {
+                        onLetterSelected(letter)
+                        onRelease()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = letter.toString(),
+                    style = TextStyle(
+                        fontSize = if (isSelected) 10.sp else 8.5.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    color = if (isSelected) glass.accentColor else glass.contentSecondary,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

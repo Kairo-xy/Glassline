@@ -32,6 +32,7 @@ class MotionSensorController(context: Context) : SensorEventListener {
 
     private var active = false
     private var lastShakeTimestampMs = 0L
+    private var lastTiltEmitMs = 0L
 
     fun start() {
         if (active) return
@@ -54,15 +55,21 @@ class MotionSensorController(context: Context) : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_ROTATION_VECTOR -> {
+                val now = System.currentTimeMillis()
+                if (now - lastTiltEmitMs < 24L) return
                 val rawX = event.values.getOrNull(1) ?: 0f
                 val rawY = event.values.getOrNull(0) ?: 0f
                 val clampedX = (rawX * 2.2f).coerceIn(-1f, 1f)
                 val clampedY = (rawY * 2.2f).coerceIn(-1f, 1f)
                 val prev = _tilt.value
-                _tilt.value = ParallaxTilt(
-                    x = prev.x * 0.80f + clampedX * 0.20f,
-                    y = prev.y * 0.80f + clampedY * 0.20f,
-                )
+                val nextX = prev.x * 0.78f + clampedX * 0.22f
+                val nextY = prev.y * 0.78f + clampedY * 0.22f
+                // Ignore micro-jitter when resting still so Compose does zero work
+                if (kotlin.math.abs(nextX - prev.x) < 0.008f && kotlin.math.abs(nextY - prev.y) < 0.008f) {
+                    return
+                }
+                lastTiltEmitMs = now
+                _tilt.value = ParallaxTilt(x = nextX, y = nextY)
             }
             Sensor.TYPE_ACCELEROMETER -> {
                 val x = event.values[0]

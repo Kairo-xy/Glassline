@@ -7,7 +7,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -16,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import app.glassline.core.model.GlassThemeMode
 import app.glassline.core.model.LauncherSettings
 import app.glassline.core.model.ThemePack
+import kotlinx.coroutines.delay
 import java.time.LocalTime
 
 val LocalGlassConfig = staticCompositionLocalOf { GlassConfig() }
@@ -64,7 +69,24 @@ fun GlasslineTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val isDark = remember(settings.themeMode, settings.themePack, systemDark, wallpaperSupportsDarkText) {
+    var currentHour by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableIntStateOf(LocalTime.now().hour)
+    }
+    androidx.compose.runtime.LaunchedEffect(settings.themeMode) {
+        if (settings.themeMode == GlassThemeMode.AUTO_TIME) {
+            while (true) {
+                currentHour = LocalTime.now().hour
+                kotlinx.coroutines.delay(60_000L)
+            }
+        }
+    }
+    val isDark = remember(
+        settings.themeMode,
+        settings.themePack,
+        systemDark,
+        wallpaperSupportsDarkText,
+        currentHour,
+    ) {
         when (settings.themeMode) {
             GlassThemeMode.SYSTEM -> systemDark
             GlassThemeMode.LIGHT -> false
@@ -76,10 +98,7 @@ fun GlasslineTheme(
                     !wallpaperSupportsDarkText
                 }
             }
-            GlassThemeMode.AUTO_TIME -> {
-                val hour = LocalTime.now().hour
-                hour < 6 || hour >= 19
-            }
+            GlassThemeMode.AUTO_TIME -> currentHour < 6 || currentHour >= 19
         }
     }
 
@@ -120,7 +139,7 @@ fun GlasslineTheme(
                 secondary = glassConfig.effectiveSecondary,
                 background = Color.Transparent,
                 surface = glassConfig.surfaceBaseColor,
-                onPrimary = Color(0xFF0A0F1A),
+                onPrimary = glassConfig.onAccentColor,
                 onSurface = glassConfig.contentPrimary,
                 onSurfaceVariant = glassConfig.contentSecondary,
             )
@@ -130,7 +149,7 @@ fun GlasslineTheme(
                 secondary = glassConfig.effectivePrimary,
                 background = Color.Transparent,
                 surface = glassConfig.surfaceBaseColor,
-                onPrimary = Color.White,
+                onPrimary = glassConfig.onAccentColor,
                 onSurface = glassConfig.contentPrimary,
                 onSurfaceVariant = glassConfig.contentSecondary,
             )

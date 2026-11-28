@@ -18,9 +18,13 @@ import app.glassline.core.model.AppKey
 import app.glassline.core.model.AppOverride
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -34,21 +38,52 @@ class AppRepository(private val context: Context) {
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
 
-    private var latestHiddenKeys: Set<String> = emptySet()
-    private var latestOverrides: Map<String, AppCategory> = emptyMap()
-    private var latestCustomCategoryAssignments: Map<String, String> = emptyMap()
-    private var latestAppOverrides: Map<String, AppOverride> = emptyMap()
+    private val _removedPackages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val removedPackages: SharedFlow<String> = _removedPackages.asSharedFlow()
+
+    private val _changedPackages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val changedPackages: SharedFlow<String> = _changedPackages.asSharedFlow()
+
+    @Volatile private var latestHiddenKeys: Set<String> = emptySet()
+    @Volatile private var latestOverrides: Map<String, AppCategory> = emptyMap()
+    @Volatile private var latestCustomCategoryAssignments: Map<String, String> = emptyMap()
+    @Volatile private var latestAppOverrides: Map<String, AppOverride> = emptyMap()
+    @Volatile private var refreshJob: Job? = null
 
     private val callback = object : LauncherApps.Callback() {
-        override fun onPackageRemoved(packageName: String?, user: UserHandle?) = refresh()
-        override fun onPackageAdded(packageName: String?, user: UserHandle?) = refresh()
-        override fun onPackageChanged(packageName: String?, user: UserHandle?) = refresh()
-        override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = refresh()
-        override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = refresh()
+        override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
+            if (!packageName.isNullOrBlank()) {
+                _removedPackages.tryEmit(packageName)
+                _changedPackages.tryEmit(packageName)
+            }
+            refresh()
+        }
+
+        override fun onPackageAdded(packageName: String?, user: UserHandle?) {
+            if (!packageName.isNullOrBlank()) _changedPackages.tryEmit(packageName)
+            refresh()
+        }
+
+        override fun onPackageChanged(packageName: String?, user: UserHandle?) {
+            if (!packageName.isNullOrBlank()) _changedPackages.tryEmit(packageName)
+            refresh()
+        }
+
+        override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+            packageNames?.forEach { _changedPackages.tryEmit(it) }
+            refresh()
+        }
+
+        override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+            if (!replacing) {
+                packageNames?.forEach { _removedPackages.tryEmit(it) }
+            }
+            refresh()
+        }
     }
 
     init {
-        launcherApps.registerCallback(callback)
+        runCatching { launcherApps.registerCallback(callback) }
         refresh()
     }
 
@@ -66,12 +101,17 @@ class AppRepository(private val context: Context) {
     }
 
     fun refresh() {
-        scope.launch {
+        val hiddenSnapshot = latestHiddenKeys
+        val overridesSnapshot = latestOverrides
+        val customCatSnapshot = latestCustomCategoryAssignments
+        val appOverridesSnapshot = latestAppOverrides
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
             _apps.value = queryInstalledApps(
-                hiddenKeys = latestHiddenKeys,
-                overrides = latestOverrides,
-                customCategoryAssignments = latestCustomCategoryAssignments,
-                appOverrides = latestAppOverrides,
+                hiddenKeys = hiddenSnapshot,
+                overrides = overridesSnapshot,
+                customCategoryAssignments = customCatSnapshot,
+                appOverrides = appOverridesSnapshot,
             )
         }
     }
@@ -83,9 +123,9 @@ class AppRepository(private val context: Context) {
         appOverrides: Map<String, AppOverride>,
     ): List<AppEntry> {
         val result = mutableListOf<AppEntry>()
-        val profiles = userManager.userProfiles
+        val profiles = runCatching { userManager.userProfiles }.getOrDefault(listOf(android.os.Process.myUserHandle()))
         for (profile in profiles) {
-            val serial = userManager.getSerialNumberForUser(profile)
+            val serial = runCatching { userManager.getSerialNumberForUser(profile) }.getOrDefault(0L)
             val activities: List<LauncherActivityInfo> = runCatching {
                 launcherApps.getActivityList(null, profile)
             }.getOrDefault(emptyList())
@@ -139,35 +179,45 @@ class AppRepository(private val context: Context) {
     }
 
     fun launchApp(key: AppKey, sourceBounds: Rect? = null): Boolean {
-        val userHandle = userManager.getUserForSerialNumber(key.userSerial) ?: android.os.Process.myUserHandle()
+        val userHandle = runCatching {
+            userManager.getUserForSerialNumber(key.userSerial)
+        }.getOrNull() ?: android.os.Process.myUserHandle()
         val component = ComponentName(key.packageName, key.className)
         return runCatching {
             launcherApps.startMainActivity(component, userHandle, sourceBounds, null)
             true
         }.getOrElse {
-            val launchIntent = packageManager.getLaunchIntentForPackage(key.packageName) ?: return false
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launchIntent)
-            true
+            runCatching {
+                val launchIntent = packageManager.getLaunchIntentForPackage(key.packageName) ?: return false
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
         }
     }
 
     fun openAppInfo(key: AppKey, sourceBounds: Rect? = null) {
-        val userHandle = userManager.getUserForSerialNumber(key.userSerial) ?: android.os.Process.myUserHandle()
+        val userHandle = runCatching {
+            userManager.getUserForSerialNumber(key.userSerial)
+        }.getOrNull() ?: android.os.Process.myUserHandle()
         val component = ComponentName(key.packageName, key.className)
         runCatching {
             launcherApps.startAppDetailsActivity(component, userHandle, sourceBounds, null)
         }
     }
 
-    fun requestUninstall(packageName: String) {
+    fun requestUninstall(packageName: String): Boolean {
         val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     fun dispose() {
+        refreshJob?.cancel()
         runCatching { launcherApps.unregisterCallback(callback) }
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,12 +44,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.glassline.core.glass.GlassCard
 import app.glassline.core.glass.GlassHapticKind
 import app.glassline.core.glass.LocalGlassConfig
 import app.glassline.core.glass.performGlassHaptic
 import app.glassline.launcher.system.ParallaxTilt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.hypot
 import kotlin.random.Random
 
@@ -60,12 +63,13 @@ private data class MarbleBumper(
 
 @Composable
 fun GlassMarbleGame(
-    tilt: ParallaxTilt,
+    tiltFlow: StateFlow<ParallaxTilt>,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassConfig.current
     val view = LocalView.current
+    val tilt by tiltFlow.collectAsStateWithLifecycle()
 
     var score by remember { mutableIntStateOf(0) }
     var level by remember { mutableIntStateOf(1) }
@@ -104,10 +108,13 @@ fun GlassMarbleGame(
         }
     }
 
+    val latestTilt by rememberUpdatedState(tilt)
+
     LaunchedEffect(Unit) {
         while (true) {
-            val ax = (tilt.x * 0.0045f) + touchForceX
-            val ay = (-tilt.y * 0.0045f) + touchForceY
+            val currentTilt = latestTilt
+            val ax = (currentTilt.x * 0.0045f) + touchForceX
+            val ay = (-currentTilt.y * 0.0045f) + touchForceY
             velX = (velX + ax) * 0.965f
             velY = (velY + ay) * 0.965f
 
