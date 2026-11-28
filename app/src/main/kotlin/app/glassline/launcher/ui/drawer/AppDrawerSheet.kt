@@ -385,9 +385,32 @@ fun AppDrawerSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) { _ ->
+            ) { targetFilter ->
+                // Build the grid from AnimatedContent's target state so each category
+                // transition displays distinct content and animates correctly.
+                val targetApps = remember(state.allApps, targetFilter, filterQuery) {
+                    state.allApps
+                        .asSequence()
+                        .filter { app ->
+                            when (targetFilter) {
+                                DrawerCategoryFilter.HiddenVault -> app.isHidden
+                                DrawerCategoryFilter.All -> !app.isHidden
+                                is DrawerCategoryFilter.BuiltIn ->
+                                    !app.isHidden && app.customCategoryId == null && app.category == targetFilter.category
+                                is DrawerCategoryFilter.Custom ->
+                                    !app.isHidden && app.customCategoryId == targetFilter.id
+                            }
+                        }
+                        .filter {
+                            filterQuery.isBlank() ||
+                                it.label.contains(filterQuery, ignoreCase = true) ||
+                                it.key.packageName.contains(filterQuery, ignoreCase = true)
+                        }
+                        .sortedBy { it.label.lowercase() }
+                        .toList()
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (visibleApps.isEmpty()) {
+                    if (targetApps.isEmpty()) {
                         val emptyMessage = when {
                             filterQuery.isNotBlank() -> "No apps matching \"$filterQuery\""
                             selectedFilter == DrawerCategoryFilter.HiddenVault -> "No hidden apps in your vault yet."
@@ -420,7 +443,7 @@ fun AppDrawerSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(visibleApps, key = { it.key.id }) { app ->
+                            items(targetApps, key = { it.key.id }) { app ->
                                 var menuOpen by remember { mutableStateOf(false) }
                                 val tileInteraction = remember { MutableInteractionSource() }
                                 val badge = if (settings.showNotificationBadges) {
