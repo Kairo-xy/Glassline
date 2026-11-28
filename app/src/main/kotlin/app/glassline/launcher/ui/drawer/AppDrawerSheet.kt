@@ -207,10 +207,9 @@ fun AppDrawerSheet(
         modifier = modifier
             .fillMaxSize()
             .background(glass.scrimColor)
-            .padding(
-                top = statusPadding.calculateTopPadding() + 8.dp,
-                bottom = navPadding.calculateBottomPadding() + 8.dp,
-            )
+            // Scaffold already applies system-bar insets to this overlay's content.
+            // Avoid adding a second status/navigation inset here, which creates a visible gap.
+            .padding(top = 0.dp, bottom = 0.dp)
             .imePadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -627,7 +626,7 @@ fun AppDrawerSheet(
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(vertical = 6.dp)
                     .height(50.dp),
                 cornerRadius = 25.dp,
                 elevated = true,
