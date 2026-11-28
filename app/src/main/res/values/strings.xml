@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Glassline</string>
+    <string name="device_admin_label">Glassline Screen Lock</string>
+    <string name="device_admin_description">Allows Glassline to lock the screen when you double-tap an empty area on your home screen.</string>
+    <string name="accessibility_service_label">Glassline Gesture Service</string>
+    <string name="accessibility_service_description">Enables double-tap screen lock (preserving biometrics) and notification shade pull-down gestures.</string>
+    <string name="notification_listener_label">Glassline Notification Badges</string>
+</resources>

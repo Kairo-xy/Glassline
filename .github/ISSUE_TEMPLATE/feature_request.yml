@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest an improvement or new launcher capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Describe the feature and how it fits Glassline's Liquid Glass & offline philosophy.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional notes on other launchers or UX patterns.

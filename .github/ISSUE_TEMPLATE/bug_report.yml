@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a crash, visual glitch, or unexpected launcher behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping improve Glassline! Please fill in the details below.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Glassline Settings
+        2. Adjust glass intensity...
+        3. Observe crash or UI glitch
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version & Device
+      placeholder: e.g., Pixel 8, Android 15 (API 35)
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Glassline Version
+      placeholder: e.g., 1.0.0 or debug commit hash
+    validations:
+      required: true

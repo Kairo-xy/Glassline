@@ -1,0 +1,7 @@
+Glassline 1.1.0:
+- Added reusable GlassCard composable with wallpaper-dynamic blur & touch refraction ripples.
+- Enhanced auto-categorized drawer with custom categories and category shortcut row.
+- Added Ambient Smart Home page with clock, weather, calendar events, battery/storage rings, and quick toggles.
+- Added swipeable multi-page Quick Access Dock, notification badges, hidden apps PIN lock, and per-app overrides.
+- Added Theme Pack carousel, Focus Mode, gyroscope/drag physics, resizable glass widgets, and secret extras.
+- Added Baseline Profile and Reduced Motion accessibility support.

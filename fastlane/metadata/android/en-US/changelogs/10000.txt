@@ -1,0 +1,1 @@
+Initial 1.0.0 release of Glassline featuring Liquid Glass UI, AGSL refraction, paged drag-and-drop home grid, auto-categorized drawer, unified search, glass widgets, and encrypted QR device pairing.

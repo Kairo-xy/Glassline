@@ -1,0 +1,5 @@
+{
+  "name": "Glassline",
+  "description": "A native Android launcher crafted with Jetpack Compose and a Liquid Glass design system.",
+  "requestFramePermissions": []
+}

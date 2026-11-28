@@ -1,0 +1,43 @@
+Categories:
+  - System
+License: MIT
+SourceCode: https://github.com/OWNER/glassline
+IssueTracker: https://github.com/OWNER/glassline/issues
+Changelog: https://github.com/OWNER/glassline/blob/main/CHANGELOG.md
+
+AutoName: Glassline
+Summary: Liquid Glass Android launcher with smart drawer, unified search, and QR pairing
+
+Description: |-
+  Glassline is a native Jetpack Compose Android launcher designed around an adaptive Liquid Glass aesthetic with zero telemetry or cloud dependencies.
+
+  Features:
+  * Frosted glass surfaces with RenderEffect blur (Android 12+), AGSL edge refraction (Android 13+), specular gradient borders, grain overlay, and wallpaper-sampled dynamic tinting.
+  * Paged home screen with drag-and-drop shortcuts, morphing folders, and a floating glass dock.
+  * Auto-categorized app drawer with an A-Z alphabet scroller rail and bottom search bar.
+  * Unified search across apps, contacts, built-in calculator, and unit converter.
+  * Dedicated customizable glass widget page plus real Android AppWidgetHost widgets.
+  * Icon pack support, adaptive icon masks, hidden apps, and gesture actions.
+  * Offline AES-256-GCM encrypted QR layout & theme pairing between devices.
+
+RepoType: git
+Repo: https://github.com/OWNER/glassline.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 10000
+    commit: v1.0.0
+    subdir: app
+    gradle:
+      - yes
+  - versionName: 1.1.0
+    versionCode: 11000
+    commit: v1.1.0
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.1.0
+CurrentVersionCode: 11000

@@ -1,0 +1,10 @@
+Glassline is a clean, offline-first Android launcher built in Kotlin and Jetpack Compose featuring a tactile Liquid Glass design system.
+
+Key Features:
+- Frosted glass surfaces with RenderEffect blur on Android 12+, hardware AGSL edge refraction on Android 13+, specular borders, film grain, and wallpaper-sampled dynamic tinting.
+- Paged home grid with long-press drag-and-drop, automatic folder creation, morphing glass folders, and a persistent dock.
+- Auto-categorized app drawer with category chips, A-Z alphabet scroller, and ergonomic bottom search.
+- Unified search across apps, contacts, built-in calculator, and unit converter.
+- Customizable glass widget dashboard and Android AppWidgetHost support.
+- Icon pack (appfilter.xml) support, adaptive icon shape masks, hidden apps, and local JSON backups.
+- Two-device encrypted QR pairing (AES-256-GCM with 6-digit user-confirmed PIN, zero cloud).
