@@ -1093,7 +1093,6 @@ private fun QuickAccessDock(
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
                 .height(46.dp),
             cornerRadius = 23.dp,
             elevated = true,
@@ -1149,7 +1148,6 @@ private fun QuickAccessDock(
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
                 .height(72.dp),
             cornerRadius = 26.dp,
             elevated = true,
