@@ -38,6 +38,7 @@ jobs:
           fi
           chmod +x gradlew
       - name: Configure signing (optional)
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -55,10 +56,10 @@ jobs:
         run: ./gradlew lintDebug testDebugUnitTest
       - name: Build release APK and AAB
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/glassline-release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ steps.signing.outputs.configured == 'true' && format('{0}/glassline-release.jks', runner.temp) || '' }}
+          KEYSTORE_PASSWORD: ${{ steps.signing.outputs.configured == 'true' && secrets.KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ steps.signing.outputs.configured == 'true' && secrets.KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ steps.signing.outputs.configured == 'true' && secrets.KEY_PASSWORD || '' }}
         run: ./gradlew assembleRelease bundleRelease
       - name: Clean signing material
         if: always()
