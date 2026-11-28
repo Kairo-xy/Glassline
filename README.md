@@ -1,7 +1,7 @@
 # Glassline
 
-[![CI](https://github.com/OWNER/glassline/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/glassline/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/OWNER/glassline?include_prereleases)](https://github.com/OWNER/glassline/releases)
+[![CI](https://github.com/Kairo-xy/Glassline/actions/workflows/ci.yml/badge.svg)](https://github.com/Kairo-xy/Glassline/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Kairo-xy/Glassline?include_prereleases)](https://github.com/Kairo-xy/Glassline/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-3DDC84.svg)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF.svg)](https://kotlinlang.org)
